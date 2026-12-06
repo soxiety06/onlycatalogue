@@ -4,10 +4,28 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../features/admin/data/admin_repository.dart';
 import '../../features/admin/presentation/admin_login_screen.dart';
-import '../../features/directory/data/model_repository.dart';
+import '../../features/admin/presentation/admin_shell_screen.dart';
 import '../../features/directory/presentation/category_hub_screen.dart';
 import '../../features/directory/presentation/home_screen.dart';
 import '../../features/directory/presentation/model_profile_screen.dart';
+import '../../features/media/presentation/photo_gallery_screen.dart';
+import '../../features/media/presentation/video_player_screen.dart';
+
+class AgeVerifiedNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void verify() => state = true;
+}
+
+final ageVerifiedProvider =
+    NotifierProvider<AgeVerifiedNotifier, bool>(AgeVerifiedNotifier.new);
+
+class _AuthRefreshNotifier extends ChangeNotifier {
+  _AuthRefreshNotifier(Ref ref) {
+    ref.listen<bool>(adminAuthProvider, (_, _) => notifyListeners());
+  }
+}
 
 CustomTransitionPage<void> _buildSmoothPage({
   required GoRouterState state,
@@ -38,19 +56,23 @@ CustomTransitionPage<void> _buildSmoothPage({
 }
 
 final appRouterProvider = Provider<GoRouter>((ref) {
+  final refreshNotifier = _AuthRefreshNotifier(ref);
+  ref.onDispose(refreshNotifier.dispose);
+
   return GoRouter(
     initialLocation: '/',
+    refreshListenable: refreshNotifier,
     redirect: (context, state) {
       final location = state.matchedLocation;
 
-      // Protect /only-admin behind admin authentication
+      // Protect /only-admin behind live Supabase admin authentication
       if (location == '/only-admin') {
-        final isAdminAuthed = ref.read(adminAuthProvider).isAuthenticated;
+        final isAdminAuthed = ref.read(adminAuthProvider);
         if (!isAdminAuthed) {
           return '/only-admin/login';
         }
       } else if (location == '/only-admin/login') {
-        final isAdminAuthed = ref.read(adminAuthProvider).isAuthenticated;
+        final isAdminAuthed = ref.read(adminAuthProvider);
         if (isAdminAuthed) {
           return '/only-admin';
         }
@@ -62,11 +84,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           return '/';
         }
         final modelId = state.pathParameters['modelId'] ?? '';
-        if (!ModelRepository.isValidModelId(modelId)) {
+        if (modelId.isEmpty || modelId != Uri.decodeComponent(modelId)) {
           return '/';
         }
         final category = state.pathParameters['category'];
-        if (category != null && !ModelRepository.isValidCategory(category)) {
+        if (category != null && category.isEmpty) {
           return '/model/${Uri.encodeComponent(modelId)}';
         }
       }
@@ -76,29 +98,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/only-admin',
         pageBuilder: (context, state) =>
-            _buildSmoothPage(
-              state: state,
-              child: Scaffold(
-                appBar: AppBar(title: const Text('Admin')),
-                body: const Center(child: Text('Admin dashboard')),
-              ),
-            ),
+            _buildSmoothPage(state: state, child: const AdminShellScreen()),
       ),
       GoRoute(
         path: '/only-admin/login',
         pageBuilder: (context, state) =>
             _buildSmoothPage(state: state, child: const AdminLoginScreen()),
-      ),
-      GoRoute(
-        path: '/only-admin',
-        pageBuilder: (context, state) =>
-            _buildSmoothPage(
-              state: state,
-              child: Scaffold(
-                appBar: AppBar(title: const Text('Admin')),
-                body: const Center(child: Text('Admin dashboard')),
-              ),
-            ),
       ),
       GoRoute(
         path: '/',
@@ -130,15 +135,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/model/:modelId/:category/photos',
         pageBuilder: (context, state) {
           final modelId = state.pathParameters['modelId'] ?? '';
-          final category = state.pathParameters['category'] ?? '';
+          final category = state.pathParameters['category'] ?? 'lifestyle';
           return _buildSmoothPage(
             state: state,
-            child: Scaffold(
-              appBar: AppBar(title: Text('Photos ($category)')),
-              body: Center(
-                child: Text('Photo Gallery for $modelId - $category'),
-              ),
-            ),
+            child: PhotoGalleryScreen(modelId: modelId, category: category),
           );
         },
       ),
@@ -146,15 +146,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/model/:modelId/:category/videos',
         pageBuilder: (context, state) {
           final modelId = state.pathParameters['modelId'] ?? '';
-          final category = state.pathParameters['category'] ?? '';
+          final category = state.pathParameters['category'] ?? 'lifestyle';
           return _buildSmoothPage(
             state: state,
-            child: Scaffold(
-              appBar: AppBar(title: Text('Videos ($category)')),
-              body: Center(
-                child: Text('Video Player for $modelId - $category'),
-              ),
-            ),
+            child: VideoPlayerScreen(modelId: modelId, category: category),
           );
         },
       ),

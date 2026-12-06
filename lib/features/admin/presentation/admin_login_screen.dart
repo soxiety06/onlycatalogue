@@ -1,6 +1,7 @@
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/config/supabase_config.dart';
 import '../../../core/theme/app_theme.dart';
@@ -19,7 +20,12 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _isSubmitting = false;
+  int _failedAttempts = 0;
+  DateTime? _lockedUntil;
   String? _errorMessage;
+
+  bool get _isLockedOut =>
+      _lockedUntil != null && DateTime.now().isBefore(_lockedUntil!);
 
   @override
   void dispose() {
@@ -29,33 +35,62 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
   }
 
   Future<void> _submit() async {
-    if (_isSubmitting) return;
+    if (_isSubmitting || _isLockedOut) return;
+
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    if (email.isEmpty || password.isEmpty) {
+      setState(() => _errorMessage = 'Please enter both email and password.');
+      return;
+    }
+
     setState(() {
       _isSubmitting = true;
       _errorMessage = null;
     });
 
-    final error = await ref
-        .read(adminAuthProvider.notifier)
-        .signIn(
-          email: _emailController.text,
-          password: _passwordController.text,
-        );
+    try {
+      await ref
+          .read(adminAuthProvider.notifier)
+          .signIn(email: email, password: password);
 
-    if (!mounted) return;
-    setState(() => _isSubmitting = false);
-
-    if (error != null) {
-      setState(() => _errorMessage = error);
-    } else {
+      if (!mounted) return;
+      setState(() {
+        _isSubmitting = false;
+        _failedAttempts = 0;
+        _lockedUntil = null;
+      });
       context.go('/only-admin');
+    } on AuthException catch (error) {
+      if (!mounted) return;
+      _handleFailure(error.message);
+    } catch (error) {
+      if (!mounted) return;
+      _handleFailure(error.toString().replaceFirst('Exception: ', ''));
     }
+  }
+
+  void _handleFailure(String message) {
+    final nextAttempts = _failedAttempts + 1;
+    DateTime? lockout;
+    String displayMessage = message;
+
+    if (nextAttempts >= 5) {
+      lockout = DateTime.now().add(const Duration(minutes: 2));
+      displayMessage =
+          'Too many failed sign-in attempts. Locked for 2 minutes.';
+    }
+
+    setState(() {
+      _isSubmitting = false;
+      _failedAttempts = nextAttempts;
+      _lockedUntil = lockout;
+      _errorMessage = displayMessage;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final authState = ref.watch(adminAuthProvider);
-
     return GradientScaffold(
       body: Center(
         child: SingleChildScrollView(
@@ -111,12 +146,11 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                   Text(
                     SupabaseConfig.isConfigured
                         ? 'Sign in with your Supabase Admin account'
-                        : 'Local preview mode active',
+                        : 'Configure Supabase keys in supabase_config.dart',
                     style: const TextStyle(color: Colors.white54, fontSize: 12),
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 24),
-
                   TextField(
                     controller: _emailController,
                     keyboardType: TextInputType.emailAddress,
@@ -139,7 +173,6 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
-
                   TextField(
                     controller: _passwordController,
                     obscureText: _obscurePassword,
@@ -174,7 +207,6 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                       ),
                     ),
                   ),
-
                   if (_errorMessage != null) ...[
                     const SizedBox(height: 14),
                     Container(
@@ -196,13 +228,9 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                       ),
                     ),
                   ],
-
                   const SizedBox(height: 22),
-
                   ElevatedButton(
-                    onPressed: (_isSubmitting || authState.isLockedOut)
-                        ? null
-                        : _submit,
+                    onPressed: (_isSubmitting || _isLockedOut) ? null : _submit,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppTheme.accentRose,
                       foregroundColor: Colors.white,
@@ -228,9 +256,7 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
                             ),
                           ),
                   ),
-
                   const SizedBox(height: 12),
-
                   TextButton(
                     onPressed: () => context.go('/'),
                     child: const Text(

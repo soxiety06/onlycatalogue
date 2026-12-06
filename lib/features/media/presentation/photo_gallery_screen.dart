@@ -134,7 +134,7 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
 
           final modelName =
               modelAsync.value?.name ?? 'Creator ${widget.modelId}';
-          final onlyfansUrl = modelAsync.value?.onlyfansUrl ?? '';
+          final onlyfansUrl = modelAsync.value?.link ?? '';
 
           return CallbackShortcuts(
             bindings: {

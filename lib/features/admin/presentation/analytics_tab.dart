@@ -1,17 +1,15 @@
 import 'package:fl_chart/fl_chart.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../media/data/media_repository.dart';
-import '../data/admin_repository.dart';
 
 class AnalyticsTab extends ConsumerWidget {
   const AnalyticsTab({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final adminState = ref.watch(adminStateProvider);
     final telemetryEvents = ref.watch(mediaRepositoryProvider).sessionEvents;
 
     final onlyfansClicks =
@@ -29,7 +27,7 @@ class AnalyticsTab extends ConsumerWidget {
           builder: (context, constraints) {
             final isNarrow = constraints.maxWidth < 820;
             final trendCard = _buildVisitorsTrendCard(totalViews);
-            final topModelsCard = _buildTopModelsCard(adminState);
+            final topModelsCard = _buildTopModelsCard();
 
             if (isNarrow) {
               return Column(
@@ -220,10 +218,7 @@ class AnalyticsTab extends ConsumerWidget {
     );
   }
 
-  Widget _buildTopModelsCard(AdminState adminState) {
-    final sorted = [...adminState.models]
-      ..sort((a, b) => b.mediaCount.compareTo(a.mediaCount));
-
+  Widget _buildTopModelsCard() {
     return Container(
       height: 300,
       padding: const EdgeInsets.all(20),
@@ -240,61 +235,12 @@ class AnalyticsTab extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 14),
-          Expanded(
-            child: ListView.separated(
-              itemCount: sorted.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (context, index) {
-                final model = sorted[index];
-                return Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 13,
-                        backgroundColor: index == 0
-                            ? AppTheme.accentGold
-                            : AppTheme.accentRose.withValues(alpha: 0.25),
-                        child: Text(
-                          '${index + 1}',
-                          style: TextStyle(
-                            color: index == 0 ? Colors.black : Colors.white,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          model.name,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      Text(
-                        '${model.mediaCount} items',
-                        style: const TextStyle(
-                          color: Colors.white54,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              },
+          const Expanded(
+            child: Center(
+              child: Text(
+                'Model analytics are unavailable.',
+                style: TextStyle(color: Colors.white54, fontSize: 13),
+              ),
             ),
           ),
         ],

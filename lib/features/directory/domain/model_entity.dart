@@ -1,64 +1,120 @@
 class ModelEntity {
-  final String id;
-  final String name;
-  final String slug;
-  final String bio;
-  final String coverImageUrl;
-  final String hoverImageUrl;
-  final String onlyfansUrl;
-  final Map<String, String> socialLinks;
-  final Map<String, String> categoryCoverUrls;
-  final Map<String, String> categoryHoverUrls;
-  final bool isModelOfTheWeek;
-  final int mediaCount;
-  final List<String> categories;
-
   const ModelEntity({
     required this.id,
     required this.name,
-    required this.slug,
-    this.bio = '',
-    required this.coverImageUrl,
-    this.hoverImageUrl = '',
-    this.onlyfansUrl = '',
-    this.socialLinks = const {},
-    this.categoryCoverUrls = const {},
-    this.categoryHoverUrls = const {},
-    this.isModelOfTheWeek = false,
-    required this.mediaCount,
-    this.categories = const ['lifestyle', 'tiktok', 'lingerie'],
+    required this.handle,
+    required this.bio,
+    required this.categories,
+    this.exclusiveUrl = '',
+    this.coverFrontUrl = '',
+    this.coverBackUrl = '',
+    this.socialLinks = const <String, String>{},
+    this.categoryCovers = const <String, String>{},
+    this.categoryHovers = const <String, String>{},
+    this.mediaCount = 0,
+    this.isFeatured = false,
+    this.isActive = true,
+    this.createdAt,
+    this.updatedAt,
   });
 
-  factory ModelEntity.fromMap(Map<String, dynamic> map) {
+  final String id;
+  final String name;
+  final String handle;
+  final String bio;
+  final List<String> categories;
+  final String exclusiveUrl;
+  final String coverFrontUrl;
+  final String coverBackUrl;
+  final Map<String, String> socialLinks;
+  final Map<String, String> categoryCovers;
+  final Map<String, String> categoryHovers;
+  final int mediaCount;
+  final bool isFeatured;
+  final bool isActive;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  // Aliases consumed across UI screens and AdminRepository
+  String get displayName => name;
+  String get onlyFansUrl => exclusiveUrl;
+  String get onlyfansUrl => exclusiveUrl;
+  String get link => exclusiveUrl;
+  String get frontImageUrl => coverFrontUrl;
+  String get coverImageUrl => coverFrontUrl;
+  String get backImageUrl =>
+      coverBackUrl.isNotEmpty ? coverBackUrl : coverFrontUrl;
+  String get hoverImageUrl => backImageUrl;
+  bool get isModelOfTheWeek => isFeatured;
+
+  String categoryCoverUrls(String category) {
+    final key = category.toLowerCase();
+    return categoryCovers[key] ?? coverFrontUrl;
+  }
+
+  String categoryHoverUrls(String category) {
+    final key = category.toLowerCase();
+    return categoryHovers[key] ??
+        categoryCovers[key] ??
+        backImageUrl;
+  }
+
+  factory ModelEntity.fromJson(Map<String, dynamic> json) {
+    final rawCategories = json['categories'];
+    final parsedCategories = rawCategories is List
+        ? rawCategories.map((e) => e.toString()).toList()
+        : <String>['lifestyle'];
+
     Map<String, String> parseStringMap(dynamic raw) {
-      final result = <String, String>{};
       if (raw is Map) {
-        raw.forEach((key, value) {
-          if (key != null && value != null) {
-            result[key.toString()] = value.toString();
-          }
-        });
+        return raw.map(
+          (k, v) => MapEntry(k.toString().toLowerCase(), v.toString()),
+        );
       }
-      return result;
+      return const <String, String>{};
     }
 
     return ModelEntity(
-      id: map['id'] as String,
-      name: map['name'] as String,
-      slug: map['slug'] as String,
-      bio: (map['bio'] as String?) ?? '',
-      coverImageUrl: (map['cover_image_url'] as String?) ?? '',
-      hoverImageUrl: (map['hover_image_url'] as String?) ?? '',
-      onlyfansUrl: (map['onlyfans_url'] as String?) ?? '',
-      socialLinks: parseStringMap(map['social_links']),
-      categoryCoverUrls: parseStringMap(map['category_cover_urls']),
-      categoryHoverUrls: parseStringMap(map['category_hover_urls']),
-      isModelOfTheWeek: (map['is_featured'] as bool?) ?? false,
-      mediaCount: (map['media_count'] as int?) ?? 0,
-      categories: (map['categories'] as List<dynamic>?)
-              ?.map((e) => e.toString().toLowerCase())
-              .toList() ??
-          const ['lifestyle', 'tiktok', 'lingerie'],
+      id: (json['id'] ?? '').toString(),
+      name: (json['display_name'] ?? json['name'] ?? 'Creator').toString(),
+      handle: (json['handle'] ?? '').toString(),
+      bio: (json['bio'] ?? '').toString(),
+      categories: parsedCategories,
+      exclusiveUrl:
+          (json['exclusive_url'] ?? json['onlyfans_url'] ?? '').toString(),
+      coverFrontUrl:
+          (json['cover_front_url'] ?? json['front_image_url'] ?? '').toString(),
+      coverBackUrl:
+          (json['cover_back_url'] ?? json['back_image_url'] ?? '').toString(),
+      socialLinks: parseStringMap(json['social_links']),
+      categoryCovers: parseStringMap(json['category_covers']),
+      categoryHovers: parseStringMap(json['category_hovers']),
+      mediaCount: (json['media_count'] as num?)?.toInt() ?? 0,
+      isFeatured: json['is_featured'] as bool? ?? false,
+      isActive: json['is_active'] as bool? ?? true,
+      createdAt: json['created_at'] != null
+          ? DateTime.tryParse(json['created_at'].toString())
+          : null,
+      updatedAt: json['updated_at'] != null
+          ? DateTime.tryParse(json['updated_at'].toString())
+          : null,
     );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'display_name': name,
+      'handle': handle,
+      'bio': bio,
+      'categories': categories,
+      'exclusive_url': exclusiveUrl,
+      'cover_front_url': coverFrontUrl,
+      'cover_back_url': coverBackUrl,
+      'social_links': socialLinks,
+      'media_count': mediaCount,
+      'is_featured': isFeatured,
+      'is_active': isActive,
+    };
   }
 }

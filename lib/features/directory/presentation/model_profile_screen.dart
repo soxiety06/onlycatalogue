@@ -93,6 +93,7 @@ class ModelProfileScreen extends ConsumerWidget {
           ),
         ),
         data: (model) {
+          if (model == null) return const Center(child: Text('Creator not found'));
           return SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
             child: Center(
@@ -265,10 +266,8 @@ class ModelProfileScreen extends ConsumerWidget {
                             final catId = cat['id'] as String;
                             final catLabel = cat['label'] as String;
                             final catIcon = cat['icon'] as IconData;
-                            final frontUrl =
-                                model.categoryCoverUrls[catId] ?? '';
-                            final hoverUrl =
-                                model.categoryHoverUrls[catId] ?? '';
+                            final frontUrl = model.categoryCoverUrls(catId);
+                            final hoverUrl = model.categoryHoverUrls(catId);
 
                             return StackedCard(
                               label: catLabel,

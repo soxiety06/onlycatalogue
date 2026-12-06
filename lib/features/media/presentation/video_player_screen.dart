@@ -256,7 +256,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
           final modelName =
               modelAsync.value?.name ?? 'Creator ${widget.modelId}';
-          final onlyfansUrl = modelAsync.value?.onlyfansUrl ?? '';
+          final onlyfansUrl = modelAsync.value?.onlyFansUrl ?? '';
 
           return SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),

@@ -7,6 +7,7 @@ import '../../../core/widgets/gradient_scaffold.dart';
 import '../../../core/widgets/stacked_card.dart';
 import '../data/model_repository.dart';
 import '../domain/model_entity.dart';
+import '../../../core/router/app_router.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});

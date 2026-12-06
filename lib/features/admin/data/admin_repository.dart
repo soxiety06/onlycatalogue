@@ -1,441 +1,369 @@
 import 'dart:typed_data';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-
 import '../../../core/config/supabase_config.dart';
-import '../../directory/data/model_repository.dart';
+import '../../directory/domain/media_item.dart';
 import '../../directory/domain/model_entity.dart';
 
-class AdminMediaAsset {
-  final String id;
-  final String modelId;
-  final String category; // 'lifestyle' | 'tiktok' | 'lingerie'
-  final Object mediaType;
-  final String title;
-  final Uint8List? localBytes; // Cropped image bytes for instant preview/upload
-  final String remoteUrl;
-  final double aspectRatio;
+final adminAuthProvider =
+    NotifierProvider<AdminAuthNotifier, bool>(AdminAuthNotifier.new);
 
-  const AdminMediaAsset({
-    required this.id,
-    required this.modelId,
-    required this.category,
-    required this.mediaType,
-    required this.title,
-    this.localBytes,
-    this.remoteUrl = '',
-    this.aspectRatio = 3 / 4,
-  });
-}
-
-class AdminState {
-  final List<ModelEntity> models;
-  final List<AdminMediaAsset> assets;
-  // Stores cropped local bytes for each model's Featured (Front) and Hover (Back) card photo
-  final Map<String, Uint8List> featuredPhotoBytes;
-  final Map<String, Uint8List> hoverPhotoBytes;
-  // Tracks which AdminMediaAsset ID is currently assigned as Front or Hover per model
-  final Map<String, String> featuredAssetIdByModel;
-  final Map<String, String> hoverAssetIdByModel;
-
-  const AdminState({
-    required this.models,
-    required this.assets,
-    this.featuredPhotoBytes = const {},
-    this.hoverPhotoBytes = const {},
-    this.featuredAssetIdByModel = const {},
-    this.hoverAssetIdByModel = const {},
-  });
-
-  AdminState copyWith({
-    List<ModelEntity>? models,
-    List<AdminMediaAsset>? assets,
-    Map<String, Uint8List>? featuredPhotoBytes,
-    Map<String, Uint8List>? hoverPhotoBytes,
-    Map<String, String>? featuredAssetIdByModel,
-    Map<String, String>? hoverAssetIdByModel,
-  }) {
-    return AdminState(
-      models: models ?? this.models,
-      assets: assets ?? this.assets,
-      featuredPhotoBytes: featuredPhotoBytes ?? this.featuredPhotoBytes,
-      hoverPhotoBytes: hoverPhotoBytes ?? this.hoverPhotoBytes,
-      featuredAssetIdByModel:
-          featuredAssetIdByModel ?? this.featuredAssetIdByModel,
-      hoverAssetIdByModel: hoverAssetIdByModel ?? this.hoverAssetIdByModel,
-    );
-  }
-}
-
-class AdminNotifier extends Notifier<AdminState> {
+class AdminAuthNotifier extends Notifier<bool> {
   @override
-  AdminState build() {
-    // Seed initial state from existing directory models
-    const initialModels = [
-      ModelEntity(
-        id: '1',
-        name: 'Model Name 1',
-        slug: 'model-1',
-        bio: 'Lifestyle creator & daily short-form videos. Exclusive sets below.',
-        coverImageUrl: '',
-        onlyfansUrl: 'https://onlyfans.com/',
-        socialLinks: {
-          'Instagram': 'https://instagram.com/',
-          'TikTok': 'https://tiktok.com/',
-        },
-        isModelOfTheWeek: true,
-        mediaCount: 42,
-      ),
-      ModelEntity(
-        id: '2',
-        name: 'Model Name 2',
-        slug: 'model-2',
-        bio: 'Travel, fitness, and behind-the-scenes clips.',
-        coverImageUrl: '',
-        onlyfansUrl: 'https://onlyfans.com/',
-        socialLinks: {'Instagram': 'https://instagram.com/'},
-        mediaCount: 28,
-      ),
-      ModelEntity(
-        id: '3',
-        name: 'Model Name 3',
-        slug: 'model-3',
-        bio: 'Studio lookbooks and exclusive gallery drops.',
-        coverImageUrl: '',
-        onlyfansUrl: 'https://onlyfans.com/',
-        mediaCount: 35,
-      ),
-    ];
-
-    return const AdminState(models: initialModels, assets: []);
-  }
-
-  String createModel({
-    required String name,
-    required String bio,
-    required String onlyfansUrl,
-    required Map<String, String> socialLinks,
-    required bool isModelOfTheWeek,
-  }) {
-    final cleanName = ModelRepository.sanitizeQuery(name);
-    final newId = DateTime.now().millisecondsSinceEpoch.toString();
-    final slug = cleanName.toLowerCase().replaceAll(RegExp(r'\s+'), '-');
-
-    final updatedModels = state.models.map((m) {
-      if (isModelOfTheWeek && m.isModelOfTheWeek) {
-        return ModelEntity(
-          id: m.id,
-          name: m.name,
-          slug: m.slug,
-          bio: m.bio,
-          coverImageUrl: m.coverImageUrl,
-          hoverImageUrl: m.hoverImageUrl,
-          onlyfansUrl: m.onlyfansUrl,
-          socialLinks: m.socialLinks,
-          isModelOfTheWeek: false,
-          mediaCount: m.mediaCount,
-          categories: m.categories,
-        );
-      }
-      return m;
-    }).toList();
-
-    updatedModels.add(
-      ModelEntity(
-        id: newId,
-        name: cleanName.isEmpty ? 'Untitled Model' : cleanName,
-        slug: slug.isEmpty ? 'model-$newId' : slug,
-        bio: bio.trim(),
-        coverImageUrl: '',
-        onlyfansUrl: onlyfansUrl.trim(),
-        socialLinks: socialLinks,
-        isModelOfTheWeek: isModelOfTheWeek,
-        mediaCount: 0,
-      ),
-    );
-
-    state = state.copyWith(models: updatedModels);
-    return newId;
-  }
-
-  void updateModel({
-    required String modelId,
-    required String name,
-    required String bio,
-    required String onlyfansUrl,
-    required Map<String, String> socialLinks,
-    required bool isModelOfTheWeek,
-  }) {
-    final cleanName = ModelRepository.sanitizeQuery(name);
-    final updatedModels = state.models.map((m) {
-      if (m.id == modelId) {
-        return ModelEntity(
-          id: m.id,
-          name: cleanName.isEmpty ? m.name : cleanName,
-          slug: m.slug,
-          bio: bio.trim(),
-          coverImageUrl: m.coverImageUrl,
-          hoverImageUrl: m.hoverImageUrl,
-          onlyfansUrl: onlyfansUrl.trim(),
-          socialLinks: socialLinks,
-          isModelOfTheWeek: isModelOfTheWeek,
-          mediaCount: m.mediaCount,
-          categories: m.categories,
-        );
-      }
-      if (isModelOfTheWeek && m.isModelOfTheWeek) {
-        return ModelEntity(
-          id: m.id,
-          name: m.name,
-          slug: m.slug,
-          bio: m.bio,
-          coverImageUrl: m.coverImageUrl,
-          hoverImageUrl: m.hoverImageUrl,
-          onlyfansUrl: m.onlyfansUrl,
-          socialLinks: m.socialLinks,
-          isModelOfTheWeek: false,
-          mediaCount: m.mediaCount,
-          categories: m.categories,
-        );
-      }
-      return m;
-    }).toList();
-
-    state = state.copyWith(models: updatedModels);
-  }
-
-  void deleteModel(String modelId) {
-    final updatedModels = state.models.where((m) => m.id != modelId).toList();
-    final updatedAssets = state.assets
-        .where((a) => a.modelId != modelId)
-        .toList();
-    state = state.copyWith(models: updatedModels, assets: updatedAssets);
-  }
-
-  void addMediaAsset(AdminMediaAsset asset) {
-    final updatedAssets = [asset, ...state.assets];
-    final updatedModels = state.models.map((m) {
-      if (m.id == asset.modelId) {
-        return ModelEntity(
-          id: m.id,
-          name: m.name,
-          slug: m.slug,
-          bio: m.bio,
-          coverImageUrl: m.coverImageUrl,
-          hoverImageUrl: m.hoverImageUrl,
-          onlyfansUrl: m.onlyfansUrl,
-          socialLinks: m.socialLinks,
-          isModelOfTheWeek: m.isModelOfTheWeek,
-          mediaCount: m.mediaCount + 1,
-          categories: m.categories,
-        );
-      }
-      return m;
-    }).toList();
-
-    state = state.copyWith(assets: updatedAssets, models: updatedModels);
-  }
-
-  void deleteMediaAsset(String assetId) {
-    final target = state.assets.where((a) => a.id == assetId).firstOrNull;
-    final updatedAssets = state.assets.where((a) => a.id != assetId).toList();
-
-    final nextFeaturedIds = Map<String, String>.from(
-      state.featuredAssetIdByModel,
-    );
-    final nextHoverIds = Map<String, String>.from(state.hoverAssetIdByModel);
-
-    if (target != null) {
-      if (nextFeaturedIds[target.modelId] == assetId) {
-        nextFeaturedIds.remove(target.modelId);
-      }
-      if (nextHoverIds[target.modelId] == assetId) {
-        nextHoverIds.remove(target.modelId);
-      }
-    }
-
-    state = state.copyWith(
-      assets: updatedAssets,
-      featuredAssetIdByModel: nextFeaturedIds,
-      hoverAssetIdByModel: nextHoverIds,
-    );
-  }
-
-  /// Sets a cropped photo (or uploaded media item) as the Featured (Front) card image
-  void setFeaturedPhoto({
-    required String modelId,
-    required Uint8List bytes,
-    String? assetId,
-  }) {
-    final nextFeatured = Map<String, Uint8List>.from(state.featuredPhotoBytes)
-      ..[modelId] = bytes;
-    final nextIds = Map<String, String>.from(state.featuredAssetIdByModel);
-    if (assetId != null) {
-      nextIds[modelId] = assetId;
-    }
-    state = state.copyWith(
-      featuredPhotoBytes: nextFeatured,
-      featuredAssetIdByModel: nextIds,
-    );
-  }
-
-  /// Sets a cropped photo (or uploaded media item) as the Hover (Back) card image
-  void setHoverPhoto({
-    required String modelId,
-    required Uint8List bytes,
-    String? assetId,
-  }) {
-    final nextHover = Map<String, Uint8List>.from(state.hoverPhotoBytes)
-      ..[modelId] = bytes;
-    final nextIds = Map<String, String>.from(state.hoverAssetIdByModel);
-    if (assetId != null) {
-      nextIds[modelId] = assetId;
-    }
-    state = state.copyWith(
-      hoverPhotoBytes: nextHover,
-      hoverAssetIdByModel: nextIds,
-    );
-  }
-}
-
-final adminStateProvider = NotifierProvider<AdminNotifier, AdminState>(
-  AdminNotifier.new,
-);
-
-class AdminAuthState {
-  final bool isAuthenticated;
-  final String? adminEmail;
-  final int failedAttempts;
-  final DateTime? lockoutUntil;
-
-  const AdminAuthState({
-    this.isAuthenticated = false,
-    this.adminEmail,
-    this.failedAttempts = 0,
-    this.lockoutUntil,
-  });
-
-  bool get isLockedOut =>
-      lockoutUntil != null && DateTime.now().isBefore(lockoutUntil!);
-
-  AdminAuthState copyWith({
-    bool? isAuthenticated,
-    String? adminEmail,
-    int? failedAttempts,
-    DateTime? lockoutUntil,
-    bool clearLockout = false,
-  }) {
-    return AdminAuthState(
-      isAuthenticated: isAuthenticated ?? this.isAuthenticated,
-      adminEmail: adminEmail ?? this.adminEmail,
-      failedAttempts: failedAttempts ?? this.failedAttempts,
-      lockoutUntil: clearLockout ? null : (lockoutUntil ?? this.lockoutUntil),
-    );
-  }
-}
-
-class AdminAuthNotifier extends Notifier<AdminAuthState> {
-  static const int _maxAttempts = 5;
-  static const Duration _lockoutDuration = Duration(minutes: 5);
-
-  @override
-  AdminAuthState build() {
+  bool build() {
     final client = SupabaseConfig.clientOrNull;
-    final currentUser = client?.auth.currentUser;
-    if (currentUser != null) {
-      return AdminAuthState(
-        isAuthenticated: true,
-        adminEmail: currentUser.email,
-      );
-    }
-    return const AdminAuthState();
+    if (client == null) return false;
+
+    final sub = client.auth.onAuthStateChange.listen((data) {
+      state = data.session != null;
+    });
+    ref.onDispose(sub.cancel);
+    return client.auth.currentSession != null;
   }
 
-  Future<String?> signIn({
+  Future<void> signIn({
     required String email,
     required String password,
   }) async {
-    if (state.isLockedOut) {
-      final remaining =
-          state.lockoutUntil!.difference(DateTime.now()).inMinutes + 1;
-      return 'Too many failed attempts. Try again in $remaining min.';
-    }
-
-    final cleanEmail = email.trim().toLowerCase();
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(cleanEmail)) {
-      return 'Enter a valid admin email address.';
-    }
-    if (password.length < 6) {
-      return 'Password must be at least 6 characters.';
-    }
-
     final client = SupabaseConfig.clientOrNull;
-
-    // Live Supabase Auth when credentials are configured
-    if (client != null) {
-      try {
-        final response = await client.auth.signInWithPassword(
-          email: cleanEmail,
-          password: password,
-        );
-        if (response.session != null && response.user != null) {
-          state = state.copyWith(
-            isAuthenticated: true,
-            adminEmail: response.user!.email,
-            failedAttempts: 0,
-            clearLockout: true,
-          );
-          return null;
-        }
-        return _recordFailure('Invalid admin credentials.');
-      } on AuthException catch (e) {
-        return _recordFailure(e.message);
-      } catch (_) {
-        return 'Authentication failed. Check your connection and try again.';
-      }
-    }
-
-    // Local preview authentication before Supabase credentials are connected
-    if (cleanEmail == 'admin@onlycatalogue.com' && password == 'admin123') {
-      state = state.copyWith(
-        isAuthenticated: true,
-        adminEmail: cleanEmail,
-        failedAttempts: 0,
-        clearLockout: true,
+    if (client == null) {
+      throw const AuthException(
+        'Supabase is not configured. Launch with --dart-define=SUPABASE_URL and --dart-define=SUPABASE_ANON_KEY.',
       );
-      return null;
     }
 
-    return _recordFailure(
-      'Invalid credentials. (Local preview login: admin@onlycatalogue.com / admin123)',
+    final response = await client.auth.signInWithPassword(
+      email: email.trim(),
+      password: password,
     );
-  }
-
-  String _recordFailure(String message) {
-    final nextAttempts = state.failedAttempts + 1;
-    if (nextAttempts >= _maxAttempts) {
-      state = state.copyWith(
-        failedAttempts: nextAttempts,
-        lockoutUntil: DateTime.now().add(_lockoutDuration),
-      );
-      return 'Account temporarily locked for 5 minutes after 5 failed attempts.';
+    if (response.session == null) {
+      throw const AuthException('Unable to establish admin session.');
     }
-    state = state.copyWith(failedAttempts: nextAttempts);
-    return '$message (${_maxAttempts - nextAttempts} attempts remaining)';
+    state = true;
   }
 
   Future<void> signOut() async {
     final client = SupabaseConfig.clientOrNull;
     if (client != null) {
-      try {
-        await client.auth.signOut();
-      } catch (_) {}
+      await client.auth.signOut();
     }
-    state = const AdminAuthState(isAuthenticated: false);
+    state = false;
   }
 }
 
-final adminAuthProvider = NotifierProvider<AdminAuthNotifier, AdminAuthState>(
-  AdminAuthNotifier.new,
-);
+final adminRepositoryProvider = Provider<AdminRepository>((ref) {
+  return AdminRepository(SupabaseConfig.clientOrNull);
+});
+
+typedef TopModelMetric = Map<String, dynamic>;
+
+class AdminAnalyticsSummary {
+  const AdminAnalyticsSummary({
+    required this.totalModels,
+    required this.totalMedia,
+    required this.totalProfileViews,
+    required this.totalOutboundClicks,
+    required this.dailyActivity,
+    required this.topModels,
+  });
+
+  final int totalModels;
+  final int totalMedia;
+  final int totalProfileViews;
+  final int totalOutboundClicks;
+  final Map<String, int> dailyActivity;
+  final List<TopModelMetric> topModels;
+}
+
+class AdminRepository {
+  AdminRepository(this._client);
+
+  final SupabaseClient? _client;
+
+  SupabaseClient get _requireClient {
+    final client = _client;
+    if (client == null) {
+      throw const AuthException(
+        'Supabase is not configured. Launch with --dart-define=SUPABASE_URL and --dart-define=SUPABASE_ANON_KEY.',
+      );
+    }
+    return client;
+  }
+
+  static const String _modelsTable = 'models';
+  static const String _mediaTable = 'media_items';
+  static const String _analyticsTable = 'analytics_events';
+  static const String _coversBucket = 'model-covers';
+  static const String _mediaBucket = 'model-media';
+
+  Future<List<ModelEntity>> fetchAllAdminModels() async {
+    final client = _client;
+    if (client == null) return const [];
+
+    final response = await client
+        .from(_modelsTable)
+        .select()
+        .order('created_at', ascending: false);
+
+    return (response as List<dynamic>)
+        .map((row) => ModelEntity.fromJson(row as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<List<MediaItem>> fetchAdminMediaForModel(String modelId) async {
+    final client = _client;
+    if (client == null) return const [];
+
+    final response = await client
+        .from(_mediaTable)
+        .select()
+        .eq('model_id', modelId)
+        .order('sort_order', ascending: true)
+        .order('created_at', ascending: false);
+
+    return (response as List<dynamic>)
+        .map((row) => MediaItem.fromJson(row as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<String> uploadCoverImage({
+    required String modelId,
+    required Uint8List bytes,
+    required String slot,
+    String extension = 'jpg',
+  }) async {
+    final client = _requireClient;
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final storagePath = '$modelId/${slot}_$timestamp.$extension';
+
+    await client.storage.from(_coversBucket).uploadBinary(
+          storagePath,
+          bytes,
+          fileOptions: FileOptions(
+            contentType: _mimeFromExt(extension),
+            upsert: true,
+          ),
+        );
+
+    return client.storage.from(_coversBucket).getPublicUrl(storagePath);
+  }
+
+  Future<String> uploadMediaFile({
+    required String modelId,
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    final client = _requireClient;
+    final ext = fileName.split('.').last.toLowerCase();
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final safeName = fileName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final storagePath = '$modelId/${timestamp}_$safeName';
+
+    await client.storage.from(_mediaBucket).uploadBinary(
+          storagePath,
+          bytes,
+          fileOptions: FileOptions(
+            contentType: _mimeFromExt(ext),
+            upsert: false,
+          ),
+        );
+
+    return client.storage.from(_mediaBucket).getPublicUrl(storagePath);
+  }
+
+  Future<ModelEntity> createModelProfile({
+    required String displayName,
+    required String handle,
+    required String bio,
+    required List<String> categories,
+    String? exclusiveUrl,
+    String? coverFrontUrl,
+    String? coverBackUrl,
+    bool isFeatured = false,
+  }) async {
+    final client = _requireClient;
+    final payload = {
+      'display_name': displayName.trim(),
+      'handle': handle.trim().toLowerCase().replaceAll('@', ''),
+      'bio': bio.trim(),
+      'categories': categories,
+      'exclusive_url': exclusiveUrl?.trim(),
+      'cover_front_url': coverFrontUrl,
+      'cover_back_url': coverBackUrl,
+      'is_featured': isFeatured,
+      'is_active': true,
+    };
+
+    final inserted = await client
+        .from(_modelsTable)
+        .insert(payload)
+        .select()
+        .single();
+
+    return ModelEntity.fromJson(inserted);
+  }
+
+  Future<ModelEntity> updateModelProfile(
+    String modelId,
+    Map<String, dynamic> updates,
+  ) async {
+    final client = _requireClient;
+    final updated = await client
+        .from(_modelsTable)
+        .update({
+          ...updates,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .eq('id', modelId)
+        .select()
+        .single();
+
+    return ModelEntity.fromJson(updated);
+  }
+
+  Future<void> deleteModelProfile(String modelId) async {
+    final client = _requireClient;
+    await client.from(_modelsTable).delete().eq('id', modelId);
+  }
+
+  Future<MediaItem> addMediaItem({
+    required String modelId,
+    required String mediaUrl,
+    required String mediaType,
+    String? thumbnailUrl,
+    String? caption,
+    String? category,
+    String aspectRatio = '9:16',
+  }) async {
+    final client = _requireClient;
+    final inserted = await client
+        .from(_mediaTable)
+        .insert({
+          'model_id': modelId,
+          'media_url': mediaUrl,
+          'thumbnail_url':
+              thumbnailUrl ?? (mediaType == 'photo' ? mediaUrl : null),
+          'media_type': mediaType,
+          if (category != null && category.isNotEmpty)
+            'category': category.toLowerCase(),
+          'caption': caption?.trim(),
+          'aspect_ratio': aspectRatio,
+          'is_published': true,
+        })
+        .select()
+        .single();
+
+    return MediaItem.fromJson(inserted);
+  }
+
+  Future<void> deleteMediaItem(MediaItem item) async {
+    final client = _requireClient;
+    await client.from(_mediaTable).delete().eq('id', item.id);
+
+    final storagePath = _extractBucketPath(item.mediaUrl, _mediaBucket);
+    if (storagePath != null) {
+      await client.storage.from(_mediaBucket).remove([storagePath]);
+    }
+  }
+
+  Future<AdminAnalyticsSummary> fetchAnalyticsSummary() async {
+    final models = await fetchAllAdminModels();
+    final totalMedia = models.fold<int>(0, (sum, m) => sum + m.mediaCount);
+
+    final Map<String, int> dailyActivity = {};
+    for (var i = 6; i >= 0; i--) {
+      final day = DateTime.now().toUtc().subtract(Duration(days: i));
+      final key = day.toIso8601String().substring(0, 10);
+      dailyActivity[key] = 0;
+    }
+
+    final client = _client;
+    if (client == null) {
+      return AdminAnalyticsSummary(
+        totalModels: 0,
+        totalMedia: 0,
+        totalProfileViews: 0,
+        totalOutboundClicks: 0,
+        dailyActivity: dailyActivity,
+        topModels: const [],
+      );
+    }
+
+    final since = DateTime.now().toUtc().subtract(const Duration(days: 7));
+    final eventsResponse = await client
+        .from(_analyticsTable)
+        .select('event_type, model_id, created_at')
+        .gte('created_at', since.toIso8601String());
+
+    final events = (eventsResponse as List<dynamic>)
+        .map((e) => e as Map<String, dynamic>)
+        .toList();
+
+    int profileViews = 0;
+    int outboundClicks = 0;
+    final Map<String, int> modelEventCounts = {};
+
+    for (final ev in events) {
+      final type = ev['event_type'] as String? ?? '';
+      if (type == 'profile_view') profileViews++;
+      if (type == 'outbound_click') outboundClicks++;
+
+      final createdAt = ev['created_at'] as String?;
+      if (createdAt != null && createdAt.length >= 10) {
+        final dayKey = createdAt.substring(0, 10);
+        if (dailyActivity.containsKey(dayKey)) {
+          dailyActivity[dayKey] = (dailyActivity[dayKey] ?? 0) + 1;
+        }
+      }
+
+      final mId = ev['model_id'] as String?;
+      if (mId != null) {
+        modelEventCounts[mId] = (modelEventCounts[mId] ?? 0) + 1;
+      }
+    }
+
+    final topModels = models.map((m) {
+      return <String, dynamic>{
+        'id': m.id,
+        'display_name': m.displayName,
+        'handle': m.handle,
+        'events': modelEventCounts[m.id] ?? 0,
+        'media_count': m.mediaCount,
+      };
+    }).toList()
+      ..sort((a, b) => (b['events'] as int).compareTo(a['events'] as int));
+
+    return AdminAnalyticsSummary(
+      totalModels: models.length,
+      totalMedia: totalMedia,
+      totalProfileViews: profileViews,
+      totalOutboundClicks: outboundClicks,
+      dailyActivity: dailyActivity,
+      topModels: topModels.take(5).toList(),
+    );
+  }
+
+  String _mimeFromExt(String ext) {
+    switch (ext.toLowerCase()) {
+      case 'png':
+        return 'image/png';
+      case 'webp':
+        return 'image/webp';
+      case 'mp4':
+        return 'video/mp4';
+      case 'mov':
+        return 'video/quicktime';
+      case 'webm':
+        return 'video/webm';
+      default:
+        return 'image/jpeg';
+    }
+  }
+
+  String? _extractBucketPath(String publicUrl, String bucketName) {
+    final marker = '/object/public/$bucketName/';
+    final idx = publicUrl.indexOf(marker);
+    if (idx == -1) return null;
+    return publicUrl.substring(idx + marker.length);
+  }
+}

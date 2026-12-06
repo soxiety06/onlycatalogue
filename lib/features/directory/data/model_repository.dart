@@ -1,183 +1,170 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:media_hub/features/admin/data/admin_repository.dart';
-
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../../core/config/supabase_config.dart';
 import '../domain/model_entity.dart';
 
 class RepositoryException implements Exception {
+  const RepositoryException(this.message, [this.cause]);
+
   final String message;
   final Object? cause;
-
-  const RepositoryException(this.message, [this.cause]);
 
   @override
   String toString() => message;
 }
 
+final modelRepositoryProvider = Provider<ModelRepository>((ref) {
+  return ModelRepository(SupabaseConfig.clientOrNull);
+});
+
+final modelsStreamProvider = FutureProvider<List<ModelEntity>>((ref) async {
+  return ref.watch(modelRepositoryProvider).fetchAllModels();
+});
+
+final modelsListProvider = FutureProvider<List<ModelEntity>>((ref) async {
+  return ref.watch(modelRepositoryProvider).fetchAllModels();
+});
+
+final spotlightModelsProvider = FutureProvider<List<ModelEntity>>((ref) async {
+  return ref.watch(modelRepositoryProvider).fetchSpotlightModels();
+});
+
+final modelBySlugProvider =
+    FutureProvider.family<ModelEntity?, String>((ref, slugOrId) async {
+  return ref.watch(modelRepositoryProvider).fetchModelByIdOrSlug(slugOrId);
+});
+
+final modelByIdProvider =
+    FutureProvider.family<ModelEntity?, String>((ref, idOrSlug) async {
+  return ref.watch(modelRepositoryProvider).fetchModelByIdOrSlug(idOrSlug);
+});
+
 class ModelRepository {
-  static const Duration _requestTimeout = Duration(seconds: 10);
+  ModelRepository(this._client);
 
-  /// Sanitizes user-entered search strings to strip control characters
-  /// and enforce a safe max length before filtering or querying Postgres.
+  final SupabaseClient? _client;
+
+  static const String _table = 'models';
+  static const String _analyticsTable = 'analytics_events';
+
+  static final RegExp _uuidPattern = RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _slugPattern = RegExp(r'^[a-zA-Z0-9._-]{1,64}$');
+
+  static bool isValidModelId(String value) {
+    final trimmed = value.trim();
+    return _uuidPattern.hasMatch(trimmed) || _slugPattern.hasMatch(trimmed);
+  }
+
+  static bool isValidCategory(String value) {
+    final trimmed = value.trim();
+    return trimmed.isNotEmpty && _slugPattern.hasMatch(trimmed);
+  }
+
   static String sanitizeQuery(String raw) {
-    final trimmed = raw.trim();
-    final cleaned = trimmed.replaceAll(RegExp(r'[^\w\s\-@.]'), '');
-    return cleaned.length > 60 ? cleaned.substring(0, 60) : cleaned;
+    return raw
+        .replaceAll(RegExp(r'[%_\\(),]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
   }
 
-  /// Validates that a route modelId only contains safe slug/UUID characters.
-  static bool isValidModelId(String id) {
-    return RegExp(r'^[a-zA-Z0-9\-_]{1,64}$').hasMatch(id);
-  }
-
-  /// Validates that a category parameter is one of the 3 allowed values.
-  static bool isValidCategory(String category) {
-    return const {'lifestyle', 'tiktok', 'lingerie'}.contains(category);
-  }
-
-  /// Ensures external links (OnlyFans & socials) use strict HTTPS URLs.
   static Uri? parseSafeHttpsUrl(String rawUrl) {
     final trimmed = rawUrl.trim();
     if (trimmed.isEmpty) return null;
     final uri = Uri.tryParse(trimmed);
-    if (uri == null ||
-        uri.scheme.toLowerCase() != 'https' ||
-        uri.host.isEmpty) {
+    if (uri == null || uri.scheme.toLowerCase() != 'https' || uri.host.isEmpty) {
       return null;
     }
     return uri;
   }
 
-  Future<List<ModelEntity>> fetchModels() async {
-    try {
-      return await Future<List<ModelEntity>>.delayed(
-        const Duration(milliseconds: 200),
-        () => const [
-          ModelEntity(
-            id: '1',
-            name: 'Model Name 1',
-            slug: 'model-1',
-            bio: 'Lifestyle creator & daily short-form videos. Exclusive sets below.',
-            coverImageUrl: '',
-            onlyfansUrl: 'https://onlyfans.com/',
-            socialLinks: {
-              'Instagram': 'https://instagram.com/',
-              'TikTok': 'https://tiktok.com/',
-              'X': 'https://x.com/',
-            },
-            isModelOfTheWeek: true,
-            mediaCount: 42,
-            categories: ['lifestyle', 'tiktok', 'lingerie'],
-          ),
-          ModelEntity(
-            id: '2',
-            name: 'Model Name 2',
-            slug: 'model-2',
-            bio: 'Travel, fitness, and behind-the-scenes clips.',
-            coverImageUrl: '',
-            onlyfansUrl: 'https://onlyfans.com/',
-            socialLinks: {
-              'Instagram': 'https://instagram.com/',
-              'TikTok': 'https://tiktok.com/',
-            },
-            mediaCount: 28,
-            categories: ['lifestyle', 'tiktok'],
-          ),
-          ModelEntity(
-            id: '3',
-            name: 'Model Name 3',
-            slug: 'model-3',
-            bio: 'Studio lookbooks and exclusive gallery drops.',
-            coverImageUrl: '',
-            onlyfansUrl: 'https://onlyfans.com/',
-            socialLinks: {'Instagram': 'https://instagram.com/'},
-            mediaCount: 35,
-            categories: ['tiktok', 'lingerie'],
-          ),
-          ModelEntity(
-            id: '4',
-            name: 'Model Name 4',
-            slug: 'model-4',
-            bio: 'Model & digital creator.',
-            coverImageUrl: '',
-            onlyfansUrl: 'https://onlyfans.com/',
-            socialLinks: {'TikTok': 'https://tiktok.com/'},
-            mediaCount: 19,
-            categories: ['lifestyle', 'lingerie'],
-          ),
-          ModelEntity(
-            id: '5',
-            name: 'Model Name 5',
-            slug: 'model-5',
-            bio: 'New photo sets and reels every week.',
-            coverImageUrl: '',
-            onlyfansUrl: 'https://onlyfans.com/',
-            socialLinks: {
-              'Instagram': 'https://instagram.com/',
-              'X': 'https://x.com/',
-            },
-            mediaCount: 51,
-            categories: ['lifestyle', 'tiktok', 'lingerie'],
-          ),
-        ],
-      ).timeout(_requestTimeout);
-    } on TimeoutException catch (e) {
-      throw RepositoryException('Request timed out. Please try again.', e);
-    } catch (e) {
-      throw RepositoryException('Unable to load catalogue right now.', e);
+  Future<List<ModelEntity>> fetchAllModels({
+    String? category,
+    String? searchQuery,
+  }) async {
+    final client = _client;
+    if (client == null) return const [];
+
+    var query = client.from(_table).select().eq('is_active', true);
+
+    if (category != null &&
+        category.isNotEmpty &&
+        category.toLowerCase() != 'all') {
+      query = query.contains('categories', [category.toLowerCase()]);
     }
+
+    if (searchQuery != null && searchQuery.trim().isNotEmpty) {
+      final term = sanitizeQuery(searchQuery);
+      if (term.isNotEmpty) {
+        query = query.or(
+          'display_name.ilike.%$term%,handle.ilike.%$term%,bio.ilike.%$term%',
+        );
+      }
+    }
+
+    final response = await query
+        .order('is_featured', ascending: false)
+        .order('created_at', ascending: false);
+
+    return (response as List<dynamic>)
+        .map((row) => ModelEntity.fromJson(row as Map<String, dynamic>))
+        .toList();
   }
 
-  Future<ModelEntity> fetchModelById(String modelId) async {
-    if (!isValidModelId(modelId)) {
-      throw const RepositoryException('Invalid model ID.');
-    }
-    final models = await fetchModels();
+  Future<List<ModelEntity>> fetchSpotlightModels({int limit = 5}) async {
+    final client = _client;
+    if (client == null) return const [];
+
+    final response = await client
+        .from(_table)
+        .select()
+        .eq('is_active', true)
+        .eq('is_featured', true)
+        .order('updated_at', ascending: false)
+        .limit(limit);
+
+    return (response as List<dynamic>)
+        .map((row) => ModelEntity.fromJson(row as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<ModelEntity?> fetchModelByIdOrSlug(String idOrSlug) async {
+    final client = _client;
+    if (client == null) return null;
+
+    final trimmed = idOrSlug.trim();
+    if (trimmed.isEmpty) return null;
+    final isUuid = _uuidPattern.hasMatch(trimmed);
+
+    final response = await client
+        .from(_table)
+        .select()
+        .eq(isUuid ? 'id' : 'handle', trimmed)
+        .maybeSingle();
+
+    if (response == null) return null;
+    return ModelEntity.fromJson(response);
+  }
+
+  Future<void> logAnalyticsEvent({
+    required String eventType,
+    String? modelId,
+    String? mediaId,
+    Map<String, dynamic>? metadata,
+  }) async {
+    final client = _client;
+    if (client == null) return;
+
     try {
-      return models.firstWhere((m) => m.id == modelId);
-    } catch (_) {
-      throw const RepositoryException('Model profile not found.');
-    }
+      await client.from(_analyticsTable).insert({
+        'event_type': eventType,
+        'model_id': ?modelId,
+        'media_id': ?mediaId,
+        'metadata': metadata ?? <String, dynamic>{},
+      });
+    } catch (_) {}
   }
 }
-
-final modelRepositoryProvider = Provider<ModelRepository>((ref) {
-  return ModelRepository();
-});
-
-final modelsListProvider = FutureProvider<List<ModelEntity>>((ref) async {
-  final adminModels = ref.watch(adminStateProvider).models;
-  if (adminModels.isNotEmpty) {
-    return adminModels;
-  }
-  final repo = ref.read(modelRepositoryProvider);
-  return await repo.fetchModels();
-});
-
-final modelByIdProvider = FutureProvider.family<ModelEntity, String>((
-  ref,
-  modelId,
-) async {
-  if (!ModelRepository.isValidModelId(modelId)) {
-    throw const RepositoryException('Invalid model ID.');
-  }
-  final models = await ref.watch(modelsListProvider.future);
-  try {
-    return models.firstWhere((m) => m.id == modelId);
-  } catch (_) {
-    throw const RepositoryException('Model profile not found.');
-  }
-});
-
-class AgeVerifiedNotifier extends Notifier<bool> {
-  @override
-  bool build() => false;
-
-  void verify() => state = true;
-  void reset() => state = false;
-}
-
-final ageVerifiedProvider = NotifierProvider<AgeVerifiedNotifier, bool>(
-  AgeVerifiedNotifier.new,
-);

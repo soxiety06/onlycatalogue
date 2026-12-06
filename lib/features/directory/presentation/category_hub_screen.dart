@@ -31,11 +31,19 @@ class CategoryHubScreen extends ConsumerWidget {
     }
   }
 
+  Uri? _parseSafeHttpsUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || uri.scheme.toLowerCase() != 'https' || uri.host.isEmpty) {
+      return null;
+    }
+    return uri;
+  }
+
   Future<void> _redirectToOnlyFans(
     BuildContext context,
     String onlyfansUrl,
   ) async {
-    final uri = ModelRepository.parseSafeHttpsUrl(onlyfansUrl);
+    final uri = _parseSafeHttpsUrl(onlyfansUrl);
     if (uri == null) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -68,7 +76,7 @@ class CategoryHubScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final modelAsync = ref.watch(modelByIdProvider(modelId));
+    final modelAsync = ref.watch(modelBySlugProvider(modelId));
 
     return GradientScaffold(
       body: modelAsync.when(
@@ -82,6 +90,15 @@ class CategoryHubScreen extends ConsumerWidget {
           ),
         ),
         data: (model) {
+          if (model == null) {
+            return const Center(
+              child: Text(
+                'Model not found.',
+                style: TextStyle(color: Colors.white),
+              ),
+            );
+          }
+
           final safeId = Uri.encodeComponent(model.id);
 
           return SingleChildScrollView(
