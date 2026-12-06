@@ -1,0 +1,535 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/gradient_scaffold.dart';
+import '../../../core/widgets/protected_media_box.dart';
+import '../../directory/data/model_repository.dart';
+import '../data/media_repository.dart';
+
+class PhotoGalleryScreen extends ConsumerStatefulWidget {
+  final String modelId;
+  final String category;
+
+  const PhotoGalleryScreen({
+    super.key,
+    required this.modelId,
+    required this.category,
+  });
+
+  @override
+  ConsumerState<PhotoGalleryScreen> createState() => _PhotoGalleryScreenState();
+}
+
+class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
+  int _selectedIndex = 0;
+  String? _lastLoggedPhotoId;
+
+  String get _categoryTitle {
+    if (widget.category.isEmpty) return 'Photos';
+    return widget.category[0].toUpperCase() + widget.category.substring(1);
+  }
+
+  void _selectPhoto(int index, List<MediaItem> photos) {
+    if (index < 0 || index >= photos.length) return;
+    setState(() => _selectedIndex = index);
+    _logPhotoView(photos[index]);
+  }
+
+  void _logPhotoView(MediaItem photo) {
+    if (_lastLoggedPhotoId == photo.id) return;
+    _lastLoggedPhotoId = photo.id;
+    ref
+        .read(mediaRepositoryProvider)
+        .logEvent(
+          modelId: widget.modelId,
+          mediaId: photo.id,
+          category: widget.category,
+          eventType: 'photo_view',
+        );
+  }
+
+  Future<void> _unlockOnOnlyFans(String onlyfansUrl) async {
+    await ref
+        .read(mediaRepositoryProvider)
+        .logEvent(
+          modelId: widget.modelId,
+          category: widget.category,
+          eventType: 'onlyfans_click',
+        );
+
+    final uri = ModelRepository.parseSafeHttpsUrl(onlyfansUrl);
+    if (uri == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('OnlyFans link is not configured for this creator.'),
+          ),
+        );
+      }
+      return;
+    }
+
+    try {
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Unable to open OnlyFans link.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Error launching OnlyFans link.')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final modelAsync = ref.watch(modelByIdProvider(widget.modelId));
+    final photosAsync = ref.watch(
+      mediaListProvider((
+        modelId: widget.modelId,
+        category: widget.category,
+        mediaType: MediaType.photo,
+      )),
+    );
+
+    final safeId = Uri.encodeComponent(widget.modelId);
+
+    return GradientScaffold(
+      body: photosAsync.when(
+        loading: () => const Center(
+          child: CircularProgressIndicator(color: AppTheme.accentRose),
+        ),
+        error: (err, _) => Center(
+          child: Text(
+            err.toString(),
+            style: const TextStyle(color: Colors.white),
+          ),
+        ),
+        data: (photos) {
+          if (photos.isEmpty) {
+            return const Center(
+              child: Text(
+                'No photos in this category yet.',
+                style: TextStyle(color: Colors.white70, fontSize: 16),
+              ),
+            );
+          }
+
+          final currentIndex = _selectedIndex.clamp(0, photos.length - 1);
+          final activePhoto = photos[currentIndex];
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _logPhotoView(activePhoto);
+          });
+
+          final modelName =
+              modelAsync.value?.name ?? 'Creator ${widget.modelId}';
+          final onlyfansUrl = modelAsync.value?.onlyfansUrl ?? '';
+
+          return CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                  _selectPhoto(currentIndex - 1, photos),
+              const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                  _selectPhoto(currentIndex + 1, photos),
+            },
+            child: Focus(
+              autofocus: true,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 20,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1080),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // 1. Top Navigation: Logo + Back to Category Hub
+                        Row(
+                          children: [
+                            MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => context.go('/'),
+                                child: SizedBox(
+                                  width: 220,
+                                  height: 80,
+                                  child: Transform.scale(
+                                    scale: 1.35,
+                                    alignment: Alignment.centerLeft,
+                                    child: Image.asset(
+                                      'assets/images/only_catalogue_logo_2.png',
+                                      fit: BoxFit.contain,
+                                      alignment: Alignment.centerLeft,
+                                      errorBuilder: (_, _, _) => const Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: Text(
+                                          'OnlyCatalogue',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w900,
+                                            fontSize: 22,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            ElevatedButton.icon(
+                              onPressed: () => context.go(
+                                '/model/$safeId/${widget.category}',
+                              ),
+                              icon: const Icon(
+                                Icons.arrow_back_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                '$modelName • $_categoryTitle',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                backgroundColor: AppTheme.surfaceElevated,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 14,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  side: BorderSide(
+                                    color: Colors.white.withValues(alpha: 0.12),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        const SizedBox(height: 18),
+
+                        // 2. Section Heading
+                        Text(
+                          '$_categoryTitle • Photos (${currentIndex + 1}/${photos.length})',
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.white,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+
+                        const SizedBox(height: 20),
+
+                        // 3. Large Main Photo Stage (Same-Page Swap + Content Protection)
+                        Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              maxWidth: 720,
+                              maxHeight: 520,
+                            ),
+                            child: GestureDetector(
+                              onHorizontalDragEnd: (details) {
+                                final v = details.primaryVelocity ?? 0;
+                                if (v < -200) {
+                                  _selectPhoto(currentIndex + 1, photos);
+                                } else if (v > 200) {
+                                  _selectPhoto(currentIndex - 1, photos);
+                                }
+                              },
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: AppTheme.surfaceElevated,
+                                  borderRadius: BorderRadius.circular(24),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.14),
+                                  ),
+                                  boxShadow: AppTheme.elevatedCardShadow,
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: AspectRatio(
+                                  aspectRatio: 4 / 3,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      ProtectedMediaBox(
+                                        watermarkText: '@OnlyCatalogue',
+                                        child: AnimatedSwitcher(
+                                          duration: const Duration(
+                                            milliseconds: 260,
+                                          ),
+                                          child: _buildStagePhoto(
+                                            activePhoto,
+                                            currentIndex,
+                                          ),
+                                        ),
+                                      ),
+                                      // Previous Arrow
+                                      if (currentIndex > 0)
+                                        Positioned(
+                                          left: 14,
+                                          top: 0,
+                                          bottom: 0,
+                                          child: Center(
+                                            child: _StageNavButton(
+                                              icon: Icons.chevron_left_rounded,
+                                              onTap: () => _selectPhoto(
+                                                currentIndex - 1,
+                                                photos,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      // Next Arrow
+                                      if (currentIndex < photos.length - 1)
+                                        Positioned(
+                                          right: 14,
+                                          top: 0,
+                                          bottom: 0,
+                                          child: Center(
+                                            child: _StageNavButton(
+                                              icon: Icons.chevron_right_rounded,
+                                              onTap: () => _selectPhoto(
+                                                currentIndex + 1,
+                                                photos,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+
+                        const SizedBox(height: 20),
+
+                        // 4. CTA Button Below Stage: Unlock Full Set on OnlyFans
+                        Center(
+                          child: ElevatedButton.icon(
+                            onPressed: () => _unlockOnOnlyFans(onlyfansUrl),
+                            icon: const Icon(Icons.lock_open_rounded, size: 19),
+                            label: const Text(
+                              'Unlock Full Set on OnlyFans',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
+                              ),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.accentRose,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 28,
+                                vertical: 16,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              elevation: 10,
+                              shadowColor: AppTheme.accentRose.withValues(
+                                alpha: 0.45,
+                              ),
+                            ),
+                          ),
+                        ),
+
+                        const SizedBox(height: 28),
+
+                        // 5. Thumbnail Selector Strip / Grid Below Stage
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final crossAxisCount = constraints.maxWidth >= 700
+                                ? 4
+                                : 2;
+                            return GridView.builder(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              itemCount: photos.length,
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: crossAxisCount,
+                                    crossAxisSpacing: 18,
+                                    mainAxisSpacing: 18,
+                                    childAspectRatio: 4 / 3,
+                                  ),
+                              itemBuilder: (context, index) {
+                                final item = photos[index];
+                                final isSelected = index == currentIndex;
+
+                                return MouseRegion(
+                                  cursor: SystemMouseCursors.click,
+                                  child: GestureDetector(
+                                    onTap: () => _selectPhoto(index, photos),
+                                    child: AnimatedContainer(
+                                      duration: const Duration(
+                                        milliseconds: 200,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.surfaceElevated,
+                                        borderRadius: BorderRadius.circular(16),
+                                        border: Border.all(
+                                          color: isSelected
+                                              ? AppTheme.accentRose
+                                              : Colors.white.withValues(
+                                                  alpha: 0.10,
+                                                ),
+                                          width: isSelected ? 2.5 : 1.0,
+                                        ),
+                                        boxShadow: isSelected
+                                            ? [
+                                                BoxShadow(
+                                                  color: AppTheme.accentRose
+                                                      .withValues(alpha: 0.35),
+                                                  blurRadius: 16,
+                                                  offset: const Offset(0, 6),
+                                                ),
+                                              ]
+                                            : null,
+                                      ),
+                                      clipBehavior: Clip.antiAlias,
+                                      child: ProtectedMediaBox(
+                                        child: _buildThumbnailPhoto(
+                                          item,
+                                          index,
+                                          isSelected,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildStagePhoto(MediaItem item, int index) {
+    final uri = Uri.tryParse(item.mediaUrl);
+    if (item.mediaUrl.isEmpty || uri == null || !uri.hasScheme) {
+      return Container(
+        key: ValueKey(item.id),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              AppTheme.surfaceElevated,
+              AppTheme.accentCyan.withValues(alpha: 0.16),
+            ],
+          ),
+        ),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.photo_camera_back_rounded,
+                size: 56,
+                color: Colors.white30,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                item.title.isNotEmpty ? item.title : 'Photo #${index + 1}',
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 15,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Image.network(
+      item.mediaUrl,
+      key: ValueKey(item.id),
+      fit: BoxFit.contain,
+    );
+  }
+
+  Widget _buildThumbnailPhoto(MediaItem item, int index, bool isSelected) {
+    final uri = Uri.tryParse(item.thumbnailUrl);
+    if (item.thumbnailUrl.isEmpty || uri == null || !uri.hasScheme) {
+      return Container(
+        color: AppTheme.cardFill,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.image_outlined,
+                size: 28,
+                color: isSelected ? AppTheme.accentRose : Colors.white38,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Photo ${index + 1}',
+                style: TextStyle(
+                  color: isSelected ? Colors.white : Colors.white60,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return Image.network(item.thumbnailUrl, fit: BoxFit.cover);
+  }
+}
+
+class _StageNavButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+
+  const _StageNavButton({required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.black.withValues(alpha: 0.6),
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Icon(icon, color: Colors.white, size: 28),
+        ),
+      ),
+    );
+  }
+}
