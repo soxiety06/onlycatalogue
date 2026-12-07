@@ -1,6 +1,6 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/app_theme.dart';
@@ -134,10 +134,10 @@ class CategoryHubScreen extends ConsumerWidget {
                             behavior: HitTestBehavior.opaque,
                             onTap: () => context.go('/'),
                             child: SizedBox(
-                              width: 240,
-                              height: 86,
+                              width: 200,
+                              height: 60,
                               child: Transform.scale(
-                                scale: 1.35,
+                                scale: 1.25,
                                 alignment: Alignment.centerLeft,
                                 child: Image.asset(
                                   'assets/images/only_catalogue_logo_2.png',
@@ -161,7 +161,7 @@ class CategoryHubScreen extends ConsumerWidget {
                         ),
                         const SizedBox(width: 16),
                         ElevatedButton.icon(
-                          onPressed: () => context.go('/model/$safeId'),
+                          onPressed: () => context.go('/creator/$safeId'),
                           icon: const Icon(Icons.arrow_back_rounded, size: 18),
                           label: Text(
                             model.name,

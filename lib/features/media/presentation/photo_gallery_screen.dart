@@ -1,11 +1,12 @@
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/gradient_scaffold.dart';
+import '../../../core/widgets/media_lightbox_dialog.dart';
 import '../../../core/widgets/protected_media_box.dart';
 import '../../directory/data/model_repository.dart';
 import '../data/media_repository.dart';
@@ -40,6 +41,17 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
     if (index < 0 || index >= photos.length) return;
     setState(() => _selectedIndex = index);
     _logPhotoView(photos[index]);
+  }
+
+  void _openPhotoLightbox(int index, List<MediaItem> photos) {
+    if (index < 0 || index >= photos.length) return;
+    setState(() => _selectedIndex = index);
+    _logPhotoView(photos[index]);
+    MediaLightboxDialog.show(
+      context,
+      items: photos,
+      initialIndex: index,
+    );
   }
 
   void _logPhotoView(MediaItem photo) {
@@ -127,7 +139,7 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                   ),
                   const SizedBox(height: 16),
                   ElevatedButton.icon(
-                    onPressed: () => context.go('/model/$safeId'),
+                    onPressed: () => context.go('/creator/$safeId'),
                     icon: const Icon(Icons.arrow_back_rounded, size: 18),
                     label: const Text('Back to Profile'),
                     style: ElevatedButton.styleFrom(
@@ -163,8 +175,8 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
               autofocus: true,
               child: SingleChildScrollView(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 20,
+                  horizontal: 20,
+                  vertical: 16,
                 ),
                 child: Center(
                   child: ConstrainedBox(
@@ -174,6 +186,7 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                       children: [
                         // 1. Top Navigation: Logo + Back to Creator Profile
                         Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             MouseRegion(
                               cursor: SystemMouseCursors.click,
@@ -181,10 +194,10 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                                 behavior: HitTestBehavior.opaque,
                                 onTap: () => context.go('/'),
                                 child: SizedBox(
-                                  width: 220,
-                                  height: 80,
+                                  width: 170,
+                                  height: 48,
                                   child: Transform.scale(
-                                    scale: 1.35,
+                                    scale: 1.2,
                                     alignment: Alignment.centerLeft,
                                     child: Image.asset(
                                       'assets/images/only_catalogue_logo_2.png',
@@ -196,7 +209,7 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                                           'OnlyCatalogue',
                                           style: TextStyle(
                                             fontWeight: FontWeight.w900,
-                                            fontSize: 22,
+                                            fontSize: 20,
                                             color: Colors.white,
                                           ),
                                         ),
@@ -206,28 +219,30 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 14),
                             ElevatedButton.icon(
-                              onPressed: () => context.go('/model/$safeId'),
+                              onPressed: () => context.go('/creator/$safeId'),
                               icon: const Icon(
                                 Icons.arrow_back_rounded,
-                                size: 18,
+                                size: 16,
                               ),
                               label: Text(
                                 modelName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
+                                  fontSize: 13,
                                 ),
                               ),
                               style: ElevatedButton.styleFrom(
                                 foregroundColor: Colors.white,
                                 backgroundColor: AppTheme.surfaceElevated,
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 18,
-                                  vertical: 14,
+                                  horizontal: 14,
+                                  vertical: 10,
                                 ),
                                 shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
+                                  borderRadius: BorderRadius.circular(16),
                                   side: BorderSide(
                                     color: Colors.white.withValues(alpha: 0.12),
                                   ),
@@ -237,7 +252,7 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                           ],
                         ),
 
-                        const SizedBox(height: 18),
+                        const SizedBox(height: 16),
 
                         // 2. Section Heading
                         Text(
@@ -245,89 +260,137 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                               ? 'Photos (${currentIndex + 1}/${photos.length})'
                               : '$_categoryTitle • Photos (${currentIndex + 1}/${photos.length})',
                           style: const TextStyle(
-                            fontSize: 22,
+                            fontSize: 20,
                             fontWeight: FontWeight.w900,
                             color: Colors.white,
                           ),
                           textAlign: TextAlign.center,
                         ),
 
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 16),
 
-                        // 3. Large Main Photo Stage
+                        // 3. Large Main Photo Stage (Tap to open Fullscreen Lightbox)
                         Center(
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(
                               maxWidth: 720,
                               maxHeight: 520,
                             ),
-                            child: GestureDetector(
-                              onHorizontalDragEnd: (details) {
-                                final v = details.primaryVelocity ?? 0;
-                                if (v < -200) {
-                                  _selectPhoto(currentIndex + 1, photos);
-                                } else if (v > 200) {
-                                  _selectPhoto(currentIndex - 1, photos);
-                                }
-                              },
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: AppTheme.surfaceElevated,
-                                  borderRadius: BorderRadius.circular(24),
-                                  border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.14),
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.zoomIn,
+                              child: GestureDetector(
+                                onTap: () =>
+                                    _openPhotoLightbox(currentIndex, photos),
+                                onHorizontalDragEnd: (details) {
+                                  final v = details.primaryVelocity ?? 0;
+                                  if (v < -200) {
+                                    _selectPhoto(currentIndex + 1, photos);
+                                  } else if (v > 200) {
+                                    _selectPhoto(currentIndex - 1, photos);
+                                  }
+                                },
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.surfaceElevated,
+                                    borderRadius: BorderRadius.circular(24),
+                                    border: Border.all(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.14),
+                                    ),
+                                    boxShadow: AppTheme.elevatedCardShadow,
                                   ),
-                                  boxShadow: AppTheme.elevatedCardShadow,
-                                ),
-                                clipBehavior: Clip.antiAlias,
-                                child: AspectRatio(
-                                  aspectRatio: 4 / 3,
-                                  child: Stack(
-                                    fit: StackFit.expand,
-                                    children: [
-                                      ProtectedMediaBox(
-                                        watermarkText: '@OnlyCatalogue',
-                                        child: AnimatedSwitcher(
-                                          duration: const Duration(
-                                            milliseconds: 260,
-                                          ),
-                                          child: _buildStagePhoto(
-                                            activePhoto,
-                                            currentIndex,
-                                          ),
-                                        ),
-                                      ),
-                                      if (currentIndex > 0)
-                                        Positioned(
-                                          left: 14,
-                                          top: 0,
-                                          bottom: 0,
-                                          child: Center(
-                                            child: _StageNavButton(
-                                              icon: Icons.chevron_left_rounded,
-                                              onTap: () => _selectPhoto(
-                                                currentIndex - 1,
-                                                photos,
-                                              ),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: AspectRatio(
+                                    aspectRatio: 4 / 3,
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        ProtectedMediaBox(
+                                          watermarkText: '@OnlyCatalogue',
+                                          child: AnimatedSwitcher(
+                                            duration: const Duration(
+                                              milliseconds: 260,
+                                            ),
+                                            child: _buildStagePhoto(
+                                              activePhoto,
+                                              currentIndex,
                                             ),
                                           ),
                                         ),
-                                      if (currentIndex < photos.length - 1)
+                                        // Fullscreen Expand Hint Pill
                                         Positioned(
-                                          right: 14,
-                                          top: 0,
-                                          bottom: 0,
-                                          child: Center(
-                                            child: _StageNavButton(
-                                              icon: Icons.chevron_right_rounded,
-                                              onTap: () => _selectPhoto(
-                                                currentIndex + 1,
-                                                photos,
+                                          top: 12,
+                                          right: 12,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 6,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: Colors.black
+                                                  .withValues(alpha: 0.65),
+                                              borderRadius:
+                                                  BorderRadius.circular(20),
+                                              border: Border.all(
+                                                color: Colors.white
+                                                    .withValues(alpha: 0.18),
                                               ),
+                                            ),
+                                            child: const Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.fullscreen_rounded,
+                                                  size: 16,
+                                                  color: Colors.white,
+                                                ),
+                                                SizedBox(width: 4),
+                                                Text(
+                                                  'Tap to enlarge',
+                                                  style: TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           ),
                                         ),
-                                    ],
+                                        if (currentIndex > 0)
+                                          Positioned(
+                                            left: 14,
+                                            top: 0,
+                                            bottom: 0,
+                                            child: Center(
+                                              child: _StageNavButton(
+                                                icon:
+                                                    Icons.chevron_left_rounded,
+                                                onTap: () => _selectPhoto(
+                                                  currentIndex - 1,
+                                                  photos,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        if (currentIndex < photos.length - 1)
+                                          Positioned(
+                                            right: 14,
+                                            top: 0,
+                                            bottom: 0,
+                                            child: Center(
+                                              child: _StageNavButton(
+                                                icon:
+                                                    Icons.chevron_right_rounded,
+                                                onTap: () => _selectPhoto(
+                                                  currentIndex + 1,
+                                                  photos,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -335,13 +398,14 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                           ),
                         ),
 
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 18),
 
                         // 4. CTA Button Below Stage
                         Center(
                           child: ElevatedButton.icon(
                             onPressed: () => _unlockOnOnlyFans(onlyfansUrl),
-                            icon: const Icon(Icons.lock_open_rounded, size: 19),
+                            icon:
+                                const Icon(Icons.lock_open_rounded, size: 19),
                             label: const Text(
                               'Unlock Full Set',
                               style: TextStyle(
@@ -354,7 +418,7 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                               foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 28,
-                                vertical: 16,
+                                vertical: 15,
                               ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(16),
@@ -367,9 +431,9 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                           ),
                         ),
 
-                        const SizedBox(height: 28),
+                        const SizedBox(height: 24),
 
-                        // 5. Thumbnail Grid
+                        // 5. Thumbnail Grid (Tap any thumbnail to open enlarged Lightbox)
                         LayoutBuilder(
                           builder: (context, constraints) {
                             final crossAxisCount =
@@ -381,8 +445,8 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                               gridDelegate:
                                   SliverGridDelegateWithFixedCrossAxisCount(
                                 crossAxisCount: crossAxisCount,
-                                crossAxisSpacing: 18,
-                                mainAxisSpacing: 18,
+                                crossAxisSpacing: 14,
+                                mainAxisSpacing: 14,
                                 childAspectRatio: 4 / 3,
                               ),
                               itemBuilder: (context, index) {
@@ -392,7 +456,8 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                                 return MouseRegion(
                                   cursor: SystemMouseCursors.click,
                                   child: GestureDetector(
-                                    onTap: () => _selectPhoto(index, photos),
+                                    onTap: () =>
+                                        _openPhotoLightbox(index, photos),
                                     child: AnimatedContainer(
                                       duration: const Duration(
                                         milliseconds: 200,

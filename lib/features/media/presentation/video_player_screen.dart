@@ -1,12 +1,13 @@
 import 'package:chewie/chewie.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/gradient_scaffold.dart';
+import '../../../core/widgets/media_lightbox_dialog.dart';
 import '../../../core/widgets/protected_media_box.dart';
 import '../../../core/widgets/video_frame_thumbnail.dart';
 import '../../directory/data/model_repository.dart';
@@ -185,6 +186,28 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
     _initializeVideo(videos[index]);
   }
 
+  Future<void> _openVideoLightbox(int index, List<MediaItem> videos) async {
+    if (index < 0 || index >= videos.length) return;
+    setState(() => _selectedIndex = index);
+
+    // Pause inline stage player so two audio/video streams do not overlap
+    await _videoController?.pause();
+
+    ref.read(mediaRepositoryProvider).logEvent(
+          modelId: widget.modelId,
+          mediaId: videos[index].id,
+          category: 'all',
+          eventType: 'video_view',
+        );
+
+    if (!mounted) return;
+    await MediaLightboxDialog.show(
+      context,
+      items: videos,
+      initialIndex: index,
+    );
+  }
+
   Future<void> _unlockExclusiveContent(String exclusiveUrl) async {
     await ref.read(mediaRepositoryProvider).logEvent(
           modelId: widget.modelId,
@@ -259,7 +282,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                   ),
                   const SizedBox(height: 16),
                   ElevatedButton.icon(
-                    onPressed: () => context.go('/model/$safeId'),
+                    onPressed: () => context.go('/creator/$safeId'),
                     icon: const Icon(Icons.arrow_back_rounded, size: 18),
                     label: const Text('Back to Profile'),
                     style: ElevatedButton.styleFrom(
@@ -295,7 +318,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
           final exclusiveUrl = modelAsync.value?.onlyfansUrl ?? '';
 
           return SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 1080),
@@ -304,6 +327,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                   children: [
                     // 1. Top Navigation
                     Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         MouseRegion(
                           cursor: SystemMouseCursors.click,
@@ -311,10 +335,10 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                             behavior: HitTestBehavior.opaque,
                             onTap: () => context.go('/'),
                             child: SizedBox(
-                              width: 220,
-                              height: 80,
+                              width: 170,
+                              height: 48,
                               child: Transform.scale(
-                                scale: 1.35,
+                                scale: 1.2,
                                 alignment: Alignment.centerLeft,
                                 child: Image.asset(
                                   'assets/images/only_catalogue_logo_2.png',
@@ -326,7 +350,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                                       'OnlyCatalogue',
                                       style: TextStyle(
                                         fontWeight: FontWeight.w900,
-                                        fontSize: 22,
+                                        fontSize: 20,
                                         color: Colors.white,
                                       ),
                                     ),
@@ -336,23 +360,27 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 14),
                         ElevatedButton.icon(
-                          onPressed: () => context.go('/model/$safeId'),
-                          icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                          onPressed: () => context.go('/creator/$safeId'),
+                          icon: const Icon(Icons.arrow_back_rounded, size: 16),
                           label: Text(
                             modelName,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
                           ),
                           style: ElevatedButton.styleFrom(
                             foregroundColor: Colors.white,
                             backgroundColor: AppTheme.surfaceElevated,
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 18,
-                              vertical: 14,
+                              horizontal: 14,
+                              vertical: 10,
                             ),
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
+                              borderRadius: BorderRadius.circular(16),
                               side: BorderSide(
                                 color: Colors.white.withValues(alpha: 0.12),
                               ),
@@ -362,20 +390,20 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                       ],
                     ),
 
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 16),
 
-                    // 2. Clean Heading (No Category Prefix)
+                    // 2. Clean Heading
                     Text(
                       'Videos (${currentIndex + 1}/${videos.length})',
                       style: const TextStyle(
-                        fontSize: 22,
+                        fontSize: 20,
                         fontWeight: FontWeight.w900,
                         color: Colors.white,
                       ),
                       textAlign: TextAlign.center,
                     ),
 
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 16),
 
                     // 3. Responsive Main Video Stage
                     Center(
@@ -424,49 +452,105 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                                 else if (_chewieController != null)
                                   Chewie(controller: _chewieController!),
 
+                                // Top-Right Mute & Pop-out Lightbox Pills
                                 if (!_isInitializing &&
                                     _chewieController != null)
                                   Positioned(
                                     top: 12,
+                                    left: 12,
                                     right: 12,
-                                    child: Material(
-                                      color: Colors.black.withValues(
-                                        alpha: 0.68,
-                                      ),
-                                      borderRadius: BorderRadius.circular(20),
-                                      child: InkWell(
-                                        borderRadius: BorderRadius.circular(20),
-                                        onTap: _toggleMute,
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 6,
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Material(
+                                          color: Colors.black.withValues(
+                                            alpha: 0.68,
                                           ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(
-                                                _isMuted
-                                                    ? Icons.volume_off_rounded
-                                                    : Icons.volume_up_rounded,
-                                                color: _isMuted
-                                                    ? AppTheme.accentRose
-                                                    : Colors.white,
-                                                size: 16,
+                                          borderRadius:
+                                              BorderRadius.circular(20),
+                                          child: InkWell(
+                                            borderRadius:
+                                                BorderRadius.circular(20),
+                                            onTap: () => _openVideoLightbox(
+                                              currentIndex,
+                                              videos,
+                                            ),
+                                            child: const Padding(
+                                              padding: EdgeInsets.symmetric(
+                                                horizontal: 11,
+                                                vertical: 6,
                                               ),
-                                              const SizedBox(width: 5),
-                                              Text(
-                                                _isMuted ? 'Unmute' : 'Mute',
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    Icons.open_in_full_rounded,
+                                                    color: Colors.white,
+                                                    size: 14,
+                                                  ),
+                                                  SizedBox(width: 5),
+                                                  Text(
+                                                    'Popup',
+                                                    style: TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
-                                            ],
+                                            ),
                                           ),
                                         ),
-                                      ),
+                                        Material(
+                                          color: Colors.black.withValues(
+                                            alpha: 0.68,
+                                          ),
+                                          borderRadius:
+                                              BorderRadius.circular(20),
+                                          child: InkWell(
+                                            borderRadius:
+                                                BorderRadius.circular(20),
+                                            onTap: _toggleMute,
+                                            child: Padding(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 12,
+                                                vertical: 6,
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    _isMuted
+                                                        ? Icons
+                                                            .volume_off_rounded
+                                                        : Icons
+                                                            .volume_up_rounded,
+                                                    color: _isMuted
+                                                        ? AppTheme.accentRose
+                                                        : Colors.white,
+                                                    size: 16,
+                                                  ),
+                                                  const SizedBox(width: 5),
+                                                  Text(
+                                                    _isMuted
+                                                        ? 'Unmute'
+                                                        : 'Mute',
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                               ],
@@ -476,7 +560,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                       ),
                     ),
 
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 18),
 
                     // 4. Platform-Agnostic CTA Button ("Watch Full Videos")
                     Center(
@@ -495,7 +579,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 28,
-                            vertical: 16,
+                            vertical: 15,
                           ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(16),
@@ -508,9 +592,9 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                       ),
                     ),
 
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 24),
 
-                    // 5. Video Thumbnails Grid (Random Video Frame + Curated Title, No 9:16 Tag)
+                    // 5. Video Thumbnails Grid (Tap any thumbnail to open Popup Video Player)
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final crossAxisCount =
@@ -522,8 +606,8 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                           gridDelegate:
                               SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: crossAxisCount,
-                            crossAxisSpacing: 18,
-                            mainAxisSpacing: 18,
+                            crossAxisSpacing: 14,
+                            mainAxisSpacing: 14,
                             childAspectRatio: 3 / 4,
                           ),
                           itemBuilder: (context, index) {
@@ -533,7 +617,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                             return MouseRegion(
                               cursor: SystemMouseCursors.click,
                               child: GestureDetector(
-                                onTap: () => _selectVideo(index, videos),
+                                onTap: () => _openVideoLightbox(index, videos),
                                 child: AnimatedContainer(
                                   duration: const Duration(milliseconds: 200),
                                   decoration: BoxDecoration(
@@ -652,7 +736,9 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
           child: Text(
             displayTitle,
             style: TextStyle(
-              color: isSelected ? Colors.white : Colors.white.withValues(alpha: 0.9),
+              color: isSelected
+                  ? Colors.white
+                  : Colors.white.withValues(alpha: 0.9),
               fontSize: 13,
               fontWeight: FontWeight.w700,
             ),

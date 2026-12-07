@@ -22,7 +22,8 @@ class SeoMetaUpdater {
     }
 
     // Update canonical <link>
-    var canonical = doc.querySelector('link[rel="canonical"]') as web.HTMLLinkElement?;
+    var canonical =
+        doc.querySelector('link[rel="canonical"]') as web.HTMLLinkElement?;
     if (canonical == null) {
       canonical = doc.createElement('link') as web.HTMLLinkElement
         ..rel = 'canonical';
@@ -54,7 +55,8 @@ class SeoMetaUpdater {
 
   static void _setPropertyMeta(String property, String content) {
     final doc = web.document;
-    var tag = doc.querySelector('meta[property="$property"]') as web.HTMLMetaElement?;
+    var tag =
+        doc.querySelector('meta[property="$property"]') as web.HTMLMetaElement?;
     if (tag == null) {
       tag = doc.createElement('meta') as web.HTMLMetaElement
         ..setAttribute('property', property);
