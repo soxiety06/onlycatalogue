@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../features/admin/data/admin_repository.dart';
 import '../../features/admin/presentation/admin_login_screen.dart';
 import '../../features/admin/presentation/admin_shell_screen.dart';
-import '../../features/directory/presentation/category_hub_screen.dart';
 import '../../features/directory/presentation/home_screen.dart';
 import '../../features/directory/presentation/model_profile_screen.dart';
 import '../../features/media/presentation/photo_gallery_screen.dart';
@@ -79,20 +78,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         }
       }
 
-      if (location.startsWith('/model/')) {
+      if (location.startsWith('/creator/') || location.startsWith('/model/')) {
         final isVerified = ref.read(ageVerifiedProvider);
         if (!isVerified) {
           return '/';
         }
 
-        final modelId = state.pathParameters['modelId']?.trim() ?? '';
-        if (modelId.isEmpty) {
+        final slug = (state.pathParameters['slug'] ??
+                state.pathParameters['modelId'] ??
+                '')
+            .trim();
+        if (slug.isEmpty) {
           return '/';
-        }
-
-        final category = state.pathParameters['category'];
-        if (category != null && category.trim().isEmpty) {
-          return '/model/${Uri.encodeComponent(modelId)}';
         }
       }
 
@@ -112,50 +109,65 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/',
+        name: 'directory',
         pageBuilder: (context, state) =>
             _buildSmoothPage(state: state, child: const HomeScreen()),
       ),
       GoRoute(
-        path: '/model/:modelId',
+        path: '/creator/:slug',
+        name: 'creatorProfile',
         pageBuilder: (context, state) {
-          final modelId = state.pathParameters['modelId'] ?? '';
+          final slug = state.pathParameters['slug'] ?? '';
           return _buildSmoothPage(
             state: state,
-            child: ModelProfileScreen(modelId: modelId),
+            child: ModelProfileScreen(modelId: slug),
           );
         },
+        routes: [
+          GoRoute(
+            path: 'photos',
+            name: 'creatorPhotos',
+            pageBuilder: (context, state) {
+              final slug = state.pathParameters['slug'] ?? '';
+              return _buildSmoothPage(
+                state: state,
+                child: PhotoGalleryScreen(modelId: slug, category: 'all'),
+              );
+            },
+          ),
+          GoRoute(
+            path: 'videos',
+            name: 'creatorVideos',
+            pageBuilder: (context, state) {
+              final slug = state.pathParameters['slug'] ?? '';
+              return _buildSmoothPage(
+                state: state,
+                child: VideoPlayerScreen(modelId: slug, category: 'all'),
+              );
+            },
+          ),
+        ],
       ),
+      // Legacy /model/:modelId routes redirect cleanly to /creator/:slug
       GoRoute(
-        path: '/model/:modelId/:category',
-        pageBuilder: (context, state) {
-          final modelId = state.pathParameters['modelId'] ?? '';
-          final category = state.pathParameters['category'] ?? 'lifestyle';
-          return _buildSmoothPage(
-            state: state,
-            child: CategoryHubScreen(modelId: modelId, category: category),
-          );
+        path: '/model/:modelId',
+        redirect: (context, state) {
+          final id = state.pathParameters['modelId'] ?? '';
+          return '/creator/${Uri.encodeComponent(id)}';
         },
       ),
       GoRoute(
         path: '/model/:modelId/:category/photos',
-        pageBuilder: (context, state) {
-          final modelId = state.pathParameters['modelId'] ?? '';
-          final category = state.pathParameters['category'] ?? 'lifestyle';
-          return _buildSmoothPage(
-            state: state,
-            child: PhotoGalleryScreen(modelId: modelId, category: category),
-          );
+        redirect: (context, state) {
+          final id = state.pathParameters['modelId'] ?? '';
+          return '/creator/${Uri.encodeComponent(id)}/photos';
         },
       ),
       GoRoute(
         path: '/model/:modelId/:category/videos',
-        pageBuilder: (context, state) {
-          final modelId = state.pathParameters['modelId'] ?? '';
-          final category = state.pathParameters['category'] ?? 'lifestyle';
-          return _buildSmoothPage(
-            state: state,
-            child: VideoPlayerScreen(modelId: modelId, category: category),
-          );
+        redirect: (context, state) {
+          final id = state.pathParameters['modelId'] ?? '';
+          return '/creator/${Uri.encodeComponent(id)}/videos';
         },
       ),
     ],

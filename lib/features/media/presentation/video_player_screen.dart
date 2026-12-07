@@ -8,6 +8,7 @@ import 'package:video_player/video_player.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/gradient_scaffold.dart';
 import '../../../core/widgets/protected_media_box.dart';
+import '../../../core/widgets/video_frame_thumbnail.dart';
 import '../../directory/data/model_repository.dart';
 import '../data/media_repository.dart';
 
@@ -26,6 +27,17 @@ class VideoPlayerScreen extends ConsumerStatefulWidget {
 }
 
 class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
+  static const List<String> _fallbackTitles = [
+    'After Hours Teaser',
+    'Private Lens',
+    'Midnight Mood',
+    'Behind the Curtain',
+    'VIP Preview',
+    'Uncut Reel',
+    'Secret Session',
+    'Exclusive Drop',
+  ];
+
   int _selectedIndex = 0;
   VideoPlayerController? _videoController;
   ChewieController? _chewieController;
@@ -35,9 +47,13 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
   bool _isMuted = true;
   String? _playerError;
 
-  String get _categoryTitle {
-    if (widget.category.isEmpty) return 'Videos';
-    return widget.category[0].toUpperCase() + widget.category.substring(1);
+  String _resolveVideoTitle(MediaItem item, int index) {
+    final raw = item.title.trim();
+    if (raw.isNotEmpty &&
+        !RegExp(r'^clip\s*#?\d+$', caseSensitive: false).hasMatch(raw)) {
+      return raw;
+    }
+    return _fallbackTitles[index % _fallbackTitles.length];
   }
 
   @override
@@ -88,7 +104,6 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
         return;
       }
 
-      // Tube-site style muted autoplay so browsers & mobile OS allow instant playback
       await videoCtrl.setVolume(_isMuted ? 0.0 : 1.0);
       await videoCtrl.setLooping(true);
 
@@ -136,11 +151,10 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
         _isInitializing = false;
       });
 
-      // Log telemetry event non-blockingly
       ref.read(mediaRepositoryProvider).logEvent(
             modelId: widget.modelId,
             mediaId: item.id,
-            category: widget.category,
+            category: 'all',
             eventType: 'video_view',
           );
     } catch (_) {
@@ -149,7 +163,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
         setState(() {
           _isInitializing = false;
           _playerError =
-              'Unable to load video stream. Please try another clip.';
+              'Unable to load video stream. Please try another video.';
         });
       }
     }
@@ -171,19 +185,19 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
     _initializeVideo(videos[index]);
   }
 
-  Future<void> _unlockOnOnlyFans(String onlyfansUrl) async {
+  Future<void> _unlockExclusiveContent(String exclusiveUrl) async {
     await ref.read(mediaRepositoryProvider).logEvent(
           modelId: widget.modelId,
-          category: widget.category,
-          eventType: 'onlyfans_click',
+          category: 'all',
+          eventType: 'exclusive_click',
         );
 
-    final uri = ModelRepository.parseSafeHttpsUrl(onlyfansUrl);
+    final uri = ModelRepository.parseSafeHttpsUrl(exclusiveUrl);
     if (uri == null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('OnlyFans link is not configured for this creator.'),
+            content: Text('Exclusive link is not configured for this creator.'),
           ),
         );
       }
@@ -197,13 +211,13 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
       );
       if (!launched && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Unable to open OnlyFans link.')),
+          const SnackBar(content: Text('Unable to open exclusive link.')),
         );
       }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Error launching OnlyFans link.')),
+          const SnackBar(content: Text('Error launching exclusive link.')),
         );
       }
     }
@@ -215,13 +229,12 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
     final videosAsync = ref.watch(
       mediaListProvider((
         modelId: widget.modelId,
-        category: widget.category,
+        category: 'all',
         mediaType: MediaType.video,
       )),
     );
 
     final safeId = Uri.encodeComponent(widget.modelId);
-    final safeCategory = Uri.encodeComponent(widget.category);
 
     return GradientScaffold(
       body: videosAsync.when(
@@ -236,10 +249,25 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
         ),
         data: (videos) {
           if (videos.isEmpty) {
-            return const Center(
-              child: Text(
-                'No videos in this category yet.',
-                style: TextStyle(color: Colors.white70, fontSize: 16),
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'No videos available yet.',
+                    style: TextStyle(color: Colors.white70, fontSize: 16),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    onPressed: () => context.go('/model/$safeId'),
+                    icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                    label: const Text('Back to Profile'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.accentRose,
+                      foregroundColor: Colors.white,
+                    ),
+                  ),
+                ],
               ),
             );
           }
@@ -255,7 +283,6 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
             });
           }
 
-          // Determine orientation responsively (9:16 portrait vs 16:9 landscape)
           final effectiveRatio = (_videoController != null &&
                   _videoController!.value.isInitialized &&
                   _videoController!.value.aspectRatio > 0)
@@ -265,7 +292,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
           final modelName =
               modelAsync.value?.name ?? 'Creator ${widget.modelId}';
-          final onlyfansUrl = modelAsync.value?.onlyFansUrl ?? '';
+          final exclusiveUrl = modelAsync.value?.onlyfansUrl ?? '';
 
           return SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
@@ -275,7 +302,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // 1. Top Navigation: Logo + Back to Category Hub
+                    // 1. Top Navigation
                     Row(
                       children: [
                         MouseRegion(
@@ -311,11 +338,10 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                         ),
                         const SizedBox(width: 14),
                         ElevatedButton.icon(
-                          onPressed: () =>
-                              context.go('/model/$safeId/$safeCategory'),
+                          onPressed: () => context.go('/model/$safeId'),
                           icon: const Icon(Icons.arrow_back_rounded, size: 18),
                           label: Text(
-                            '$modelName • $_categoryTitle',
+                            modelName,
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                           style: ElevatedButton.styleFrom(
@@ -338,9 +364,9 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
                     const SizedBox(height: 18),
 
-                    // 2. Section Heading
+                    // 2. Clean Heading (No Category Prefix)
                     Text(
-                      '$_categoryTitle • Videos (${currentIndex + 1}/${videos.length})',
+                      'Videos (${currentIndex + 1}/${videos.length})',
                       style: const TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.w900,
@@ -351,7 +377,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
                     const SizedBox(height: 20),
 
-                    // 3. Responsive Main Video Stage (Adapts to 9:16 Vertical or 16:9 Horizontal)
+                    // 3. Responsive Main Video Stage
                     Center(
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 280),
@@ -398,7 +424,6 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                                 else if (_chewieController != null)
                                   Chewie(controller: _chewieController!),
 
-                                // Quick Tube-Site Mute / Unmute Pill
                                 if (!_isInitializing &&
                                     _chewieController != null)
                                   Positioned(
@@ -453,13 +478,13 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
                     const SizedBox(height: 20),
 
-                    // 4. CTA Button Below Video Stage
+                    // 4. Platform-Agnostic CTA Button ("Watch Full Videos")
                     Center(
                       child: ElevatedButton.icon(
-                        onPressed: () => _unlockOnOnlyFans(onlyfansUrl),
+                        onPressed: () => _unlockExclusiveContent(exclusiveUrl),
                         icon: const Icon(Icons.lock_open_rounded, size: 19),
                         label: const Text(
-                          'Watch Full Videos on OnlyFans',
+                          'Watch Full Videos',
                           style: TextStyle(
                             fontWeight: FontWeight.w800,
                             fontSize: 15,
@@ -485,7 +510,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
                     const SizedBox(height: 28),
 
-                    // 5. Related Video Thumbnails Strip / Grid Below Stage
+                    // 5. Video Thumbnails Grid (Random Video Frame + Curated Title, No 9:16 Tag)
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final crossAxisCount =
@@ -560,39 +585,49 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
   Widget _buildVideoThumbnail(MediaItem item, int index, bool isSelected) {
     final uri = Uri.tryParse(item.thumbnailUrl);
-    final isVertical = item.aspectRatio < 1.0;
+    final hasExplicitThumb = item.thumbnailUrl.isNotEmpty &&
+        uri != null &&
+        uri.hasScheme &&
+        item.thumbnailUrl != item.mediaUrl;
+    final displayTitle = _resolveVideoTitle(item, index);
 
     return Stack(
       fit: StackFit.expand,
       children: [
-        if (item.thumbnailUrl.isNotEmpty && uri != null && uri.hasScheme)
+        if (hasExplicitThumb)
           Image.network(
             item.thumbnailUrl,
             fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => Container(
-              color: AppTheme.cardFill,
-              child: Center(
-                child: Icon(
-                  Icons.movie_filter_outlined,
-                  size: 36,
-                  color: isSelected ? AppTheme.accentRose : Colors.white24,
-                ),
-              ),
+            errorBuilder: (_, _, _) => VideoFrameThumbnail(
+              videoUrl: item.mediaUrl,
+              seedKey: item.id,
+              isSelected: isSelected,
             ),
           )
         else
-          Container(
-            color: AppTheme.cardFill,
-            child: Center(
-              child: Icon(
-                Icons.movie_filter_outlined,
-                size: 36,
-                color: isSelected ? AppTheme.accentRose : Colors.white24,
+          VideoFrameThumbnail(
+            videoUrl: item.mediaUrl,
+            seedKey: item.id,
+            isSelected: isSelected,
+          ),
+
+        // Subtle dark gradient at bottom so title is always legible over video frames
+        Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.transparent,
+                  Colors.black.withValues(alpha: 0.72),
+                ],
+                stops: const [0.55, 1.0],
               ),
             ),
           ),
+        ),
 
-        // Center play badge
         Center(
           child: Container(
             padding: const EdgeInsets.all(10),
@@ -610,35 +645,15 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
           ),
         ),
 
-        // Orientation badge (9:16 vs 16:9) + Title
         Positioned(
-          top: 8,
-          right: 8,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.7),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              isVertical ? '9:16' : '16:9',
-              style: const TextStyle(
-                color: Colors.white70,
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ),
-        Positioned(
-          left: 10,
-          right: 10,
-          bottom: 10,
+          left: 12,
+          right: 12,
+          bottom: 12,
           child: Text(
-            item.title.isNotEmpty ? item.title : 'Clip #${index + 1}',
+            displayTitle,
             style: TextStyle(
-              color: isSelected ? Colors.white : Colors.white70,
-              fontSize: 12,
+              color: isSelected ? Colors.white : Colors.white.withValues(alpha: 0.9),
+              fontSize: 13,
               fontWeight: FontWeight.w700,
             ),
             maxLines: 1,

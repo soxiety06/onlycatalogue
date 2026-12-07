@@ -28,8 +28,11 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
   int _selectedIndex = 0;
   String? _lastLoggedPhotoId;
 
+  bool get _isAllMedia =>
+      widget.category.isEmpty || widget.category.toLowerCase() == 'all';
+
   String get _categoryTitle {
-    if (widget.category.isEmpty) return 'Photos';
+    if (_isAllMedia) return 'Photos';
     return widget.category[0].toUpperCase() + widget.category.substring(1);
   }
 
@@ -62,7 +65,7 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('OnlyFans link is not configured for this creator.'),
+            content: Text('Exclusive link is not configured for this creator.'),
           ),
         );
       }
@@ -76,13 +79,13 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
       );
       if (!launched && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Unable to open OnlyFans link.')),
+          const SnackBar(content: Text('Unable to open exclusive link.')),
         );
       }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Error launching OnlyFans link.')),
+          const SnackBar(content: Text('Error launching exclusive link.')),
         );
       }
     }
@@ -100,7 +103,6 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
     );
 
     final safeId = Uri.encodeComponent(widget.modelId);
-    final safeCategory = Uri.encodeComponent(widget.category);
 
     return GradientScaffold(
       body: photosAsync.when(
@@ -115,10 +117,25 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
         ),
         data: (photos) {
           if (photos.isEmpty) {
-            return const Center(
-              child: Text(
-                'No photos in this category yet.',
-                style: TextStyle(color: Colors.white70, fontSize: 16),
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'No photos available yet.',
+                    style: TextStyle(color: Colors.white70, fontSize: 16),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    onPressed: () => context.go('/model/$safeId'),
+                    icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                    label: const Text('Back to Profile'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.accentRose,
+                      foregroundColor: Colors.white,
+                    ),
+                  ),
+                ],
               ),
             );
           }
@@ -133,7 +150,7 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
 
           final modelName =
               modelAsync.value?.name ?? 'Creator ${widget.modelId}';
-          final onlyfansUrl = modelAsync.value?.link ?? '';
+          final onlyfansUrl = modelAsync.value?.onlyfansUrl ?? '';
 
           return CallbackShortcuts(
             bindings: {
@@ -155,7 +172,7 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // 1. Top Navigation: Logo + Back to Category Hub
+                        // 1. Top Navigation: Logo + Back to Creator Profile
                         Row(
                           children: [
                             MouseRegion(
@@ -191,14 +208,13 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                             ),
                             const SizedBox(width: 14),
                             ElevatedButton.icon(
-                              onPressed: () =>
-                                  context.go('/model/$safeId/$safeCategory'),
+                              onPressed: () => context.go('/model/$safeId'),
                               icon: const Icon(
                                 Icons.arrow_back_rounded,
                                 size: 18,
                               ),
                               label: Text(
-                                '$modelName • $_categoryTitle',
+                                modelName,
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
                                 ),
@@ -225,7 +241,9 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
 
                         // 2. Section Heading
                         Text(
-                          '$_categoryTitle • Photos (${currentIndex + 1}/${photos.length})',
+                          _isAllMedia
+                              ? 'Photos (${currentIndex + 1}/${photos.length})'
+                              : '$_categoryTitle • Photos (${currentIndex + 1}/${photos.length})',
                           style: const TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.w900,
@@ -236,7 +254,7 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
 
                         const SizedBox(height: 20),
 
-                        // 3. Large Main Photo Stage (Same-Page Swap + Content Protection)
+                        // 3. Large Main Photo Stage
                         Center(
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(
@@ -279,7 +297,6 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                                           ),
                                         ),
                                       ),
-                                      // Previous Arrow
                                       if (currentIndex > 0)
                                         Positioned(
                                           left: 14,
@@ -295,7 +312,6 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                                             ),
                                           ),
                                         ),
-                                      // Next Arrow
                                       if (currentIndex < photos.length - 1)
                                         Positioned(
                                           right: 14,
@@ -321,13 +337,13 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
 
                         const SizedBox(height: 20),
 
-                        // 4. CTA Button Below Stage: Unlock Full Set on OnlyFans
+                        // 4. CTA Button Below Stage
                         Center(
                           child: ElevatedButton.icon(
                             onPressed: () => _unlockOnOnlyFans(onlyfansUrl),
                             icon: const Icon(Icons.lock_open_rounded, size: 19),
                             label: const Text(
-                              'Unlock Full Set on OnlyFans',
+                              'Unlock Full Set',
                               style: TextStyle(
                                 fontWeight: FontWeight.w800,
                                 fontSize: 15,
@@ -353,7 +369,7 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
 
                         const SizedBox(height: 28),
 
-                        // 5. Thumbnail Selector Strip / Grid Below Stage
+                        // 5. Thumbnail Grid
                         LayoutBuilder(
                           builder: (context, constraints) {
                             final crossAxisCount =

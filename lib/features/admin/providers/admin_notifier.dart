@@ -1,11 +1,21 @@
 import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../directory/data/model_repository.dart';
+import '../../directory/domain/media_item.dart';
 import '../../directory/domain/model_entity.dart';
-import '../../media/data/media_repository.dart';
+import '../../media/data/media_repository.dart' hide MediaItem, MediaType;
 import '../data/admin_repository.dart';
 
 class AdminState {
+  final List<ModelEntity> models;
+  final ModelEntity? selectedModel;
+  final List<MediaItem> selectedModelMedia;
+  final AdminAnalyticsSummary? analytics;
+  final bool isBusy;
+  final String? errorMessage;
+
   const AdminState({
     this.models = const [],
     this.selectedModel,
@@ -14,13 +24,6 @@ class AdminState {
     this.isBusy = false,
     this.errorMessage,
   });
-
-  final List<ModelEntity> models;
-  final ModelEntity? selectedModel;
-  final List<MediaItem> selectedModelMedia;
-  final AdminAnalyticsSummary? analytics;
-  final bool isBusy;
-  final String? errorMessage;
 
   AdminState copyWith({
     List<ModelEntity>? models,
@@ -43,9 +46,6 @@ class AdminState {
     );
   }
 }
-
-final adminNotifierProvider =
-    AsyncNotifierProvider<AdminNotifier, AdminState>(AdminNotifier.new);
 
 class AdminNotifier extends AsyncNotifier<AdminState> {
   AdminRepository get _repo => ref.read(adminRepositoryProvider);
@@ -70,16 +70,18 @@ class AdminNotifier extends AsyncNotifier<AdminState> {
   Future<void> refreshAll() async {
     final current = state.value ?? const AdminState();
     state = AsyncData(current.copyWith(isBusy: true, clearError: true));
+
     try {
       final models = await _repo.fetchAllAdminModels();
       final analytics = await _repo.fetchAnalyticsSummary();
 
       ModelEntity? refreshedSelected;
       if (current.selectedModel != null) {
-        refreshedSelected = models.cast<ModelEntity?>().firstWhere(
-              (m) => m?.id == current.selectedModel!.id,
-              orElse: () => models.isNotEmpty ? models.first : null,
-            );
+        final match =
+            models.where((m) => m.id == current.selectedModel!.id).toList();
+        refreshedSelected = match.isNotEmpty
+            ? match.first
+            : (models.isNotEmpty ? models.first : null);
       } else if (models.isNotEmpty) {
         refreshedSelected = models.first;
       }
@@ -127,80 +129,52 @@ class AdminNotifier extends AsyncNotifier<AdminState> {
     }
   }
 
-  Future<ModelEntity?> createCreator({
+  Future<void> createCreator({
     required String displayName,
     required String handle,
     required String bio,
-    required List<String> categories,
     String? exclusiveUrl,
-    Uint8List? frontCoverBytes,
-    Uint8List? backCoverBytes,
     bool isFeatured = false,
+    Uint8List? frontCoverBytes,
+    String frontExt = 'jpg',
+    Uint8List? backCoverBytes,
+    String backExt = 'jpg',
   }) async {
     final current = state.value ?? const AdminState();
     state = AsyncData(current.copyWith(isBusy: true, clearError: true));
 
     try {
-      var created = await _repo.createModelProfile(
+      final created = await _repo.createModelProfile(
         displayName: displayName,
         handle: handle,
         bio: bio,
-        categories: categories,
+        categories: const ['all'],
         exclusiveUrl: exclusiveUrl,
         isFeatured: isFeatured,
       );
 
-      final coverUpdates = <String, dynamic>{};
+      final updates = <String, dynamic>{};
       if (frontCoverBytes != null) {
-        coverUpdates['cover_front_url'] = await _repo.uploadCoverImage(
+        updates['cover_front_url'] = await _repo.uploadCoverImage(
           modelId: created.id,
           bytes: frontCoverBytes,
           slot: 'front',
+          extension: frontExt,
         );
       }
       if (backCoverBytes != null) {
-        coverUpdates['cover_back_url'] = await _repo.uploadCoverImage(
+        updates['cover_back_url'] = await _repo.uploadCoverImage(
           modelId: created.id,
           bytes: backCoverBytes,
           slot: 'back',
+          extension: backExt,
         );
       }
-
-      if (coverUpdates.isNotEmpty) {
-        created = await _repo.updateModelProfile(created.id, coverUpdates);
+      if (updates.isNotEmpty) {
+        await _repo.updateModelProfile(created.id, updates);
       }
 
       await refreshAll();
-      await selectModel(created);
-      return created;
-    } catch (e) {
-      state = AsyncData(
-        current.copyWith(isBusy: false, errorMessage: e.toString()),
-      );
-      return null;
-    }
-  }
-
-  Future<void> uploadAndAssignCover({
-    required String modelId,
-    required Uint8List croppedBytes,
-    required bool isFrontCover,
-  }) async {
-    final current = state.value ?? const AdminState();
-    state = AsyncData(current.copyWith(isBusy: true, clearError: true));
-
-    try {
-      final url = await _repo.uploadCoverImage(
-        modelId: modelId,
-        bytes: croppedBytes,
-        slot: isFrontCover ? 'front' : 'back',
-      );
-
-      await _repo.updateModelProfile(modelId, {
-        isFrontCover ? 'cover_front_url' : 'cover_back_url': url,
-      });
-
-      await refreshAll();
     } catch (e) {
       state = AsyncData(
         current.copyWith(isBusy: false, errorMessage: e.toString()),
@@ -208,30 +182,10 @@ class AdminNotifier extends AsyncNotifier<AdminState> {
     }
   }
 
-  Future<void> assignExistingMediaAsCover({
-    required String modelId,
-    required String imageUrl,
-    required bool isFrontCover,
-  }) async {
-    final current = state.value ?? const AdminState();
-    state = AsyncData(current.copyWith(isBusy: true, clearError: true));
-
-    try {
-      await _repo.updateModelProfile(modelId, {
-        isFrontCover ? 'cover_front_url' : 'cover_back_url': imageUrl,
-      });
-      await refreshAll();
-    } catch (e) {
-      state = AsyncData(
-        current.copyWith(isBusy: false, errorMessage: e.toString()),
-      );
-    }
-  }
-
-  Future<void> updateCreatorDetails({
-    required String modelId,
-    required Map<String, dynamic> updates,
-  }) async {
+  Future<void> updateCreator(
+    String modelId,
+    Map<String, dynamic> updates,
+  ) async {
     final current = state.value ?? const AdminState();
     state = AsyncData(current.copyWith(isBusy: true, clearError: true));
 
@@ -245,15 +199,26 @@ class AdminNotifier extends AsyncNotifier<AdminState> {
     }
   }
 
+  Future<void> removeCreator(String modelId) async {
+    final current = state.value ?? const AdminState();
+    state = AsyncData(current.copyWith(isBusy: true, clearError: true));
+
+    try {
+      await _repo.deleteModelProfile(modelId);
+      await refreshAll();
+    } catch (e) {
+      state = AsyncData(
+        current.copyWith(isBusy: false, errorMessage: e.toString()),
+      );
+    }
+  }
+
   Future<void> uploadCreatorMedia({
     required String modelId,
-    required Uint8List fileBytes,
+    required Uint8List bytes,
     required String fileName,
-    required String mediaType,
-    String? caption,
-    String? category,
-    String aspectRatio = '9:16',
-    Uint8List? videoThumbnailBytes,
+    required bool isVideo,
+    String aspectRatio = '4:5',
   }) async {
     final current = state.value ?? const AdminState();
     state = AsyncData(current.copyWith(isBusy: true, clearError: true));
@@ -261,29 +226,16 @@ class AdminNotifier extends AsyncNotifier<AdminState> {
     try {
       final mediaUrl = await _repo.uploadMediaFile(
         modelId: modelId,
-        bytes: fileBytes,
+        bytes: bytes,
         fileName: fileName,
       );
-
-      String? thumbUrl;
-      if (videoThumbnailBytes != null) {
-        thumbUrl = await _repo.uploadMediaFile(
-          modelId: modelId,
-          bytes: videoThumbnailBytes,
-          fileName: 'thumb_$fileName.jpg',
-        );
-      }
-
       await _repo.addMediaItem(
         modelId: modelId,
         mediaUrl: mediaUrl,
-        mediaType: mediaType,
-        thumbnailUrl: thumbUrl,
-        caption: caption,
-        category: category,
-        aspectRatio: aspectRatio,
+        mediaType: isVideo ? 'video' : 'photo',
+        category: 'all',
+        aspectRatio: isVideo ? '9:16' : aspectRatio,
       );
-
       await refreshAll();
     } catch (e) {
       state = AsyncData(
@@ -306,28 +258,17 @@ class AdminNotifier extends AsyncNotifier<AdminState> {
     }
   }
 
-  Future<void> deleteCreator(String modelId) async {
-    final current = state.value ?? const AdminState();
-    state = AsyncData(current.copyWith(isBusy: true, clearError: true));
-
-    try {
-      await _repo.deleteModelProfile(modelId);
-      state = AsyncData(current.copyWith(clearSelectedModel: true));
-      await refreshAll();
-    } catch (e) {
-      state = AsyncData(
-        current.copyWith(isBusy: false, errorMessage: e.toString()),
-      );
-    }
-  }
-
   void _invalidatePublicProviders(String? modelId) {
     ref.invalidate(modelsStreamProvider);
+    ref.invalidate(modelsListProvider);
     ref.invalidate(spotlightModelsProvider);
     ref.invalidate(mediaListProvider);
     if (modelId != null) {
+      ref.invalidate(modelByIdProvider(modelId));
       ref.invalidate(modelBySlugProvider(modelId));
-      ref.invalidate(modelMediaProvider(modelId));
     }
   }
 }
+
+final adminNotifierProvider =
+    AsyncNotifierProvider<AdminNotifier, AdminState>(AdminNotifier.new);

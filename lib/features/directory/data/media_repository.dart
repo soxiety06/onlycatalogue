@@ -63,8 +63,7 @@ class MediaRepository {
     required String category,
     required MediaType mediaType,
   }) async {
-    if (!ModelRepository.isValidModelId(modelId) ||
-        !ModelRepository.isValidCategory(category)) {
+    if (!ModelRepository.isValidModelId(modelId)) {
       throw const RepositoryException('Invalid media request parameters.');
     }
 

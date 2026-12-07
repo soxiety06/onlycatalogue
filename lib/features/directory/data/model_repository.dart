@@ -47,6 +47,13 @@ class ModelRepository {
   static const String _table = 'models';
   static const String _analyticsTable = 'analytics_events';
 
+  // Excludes exclusive_url from public queries so crawlers cannot scrape links
+  static const String _publicColumns =
+      'id, display_name, handle, bio, categories, blocked_countries, '
+      'cover_front_url, cover_back_url, social_links, category_covers, '
+      'category_hovers, media_count, rating_avg, rating_count, view_count, '
+      'is_featured, is_active, created_at, updated_at';
+
   static final RegExp _uuidPattern = RegExp(
     r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
     caseSensitive: false,
@@ -57,11 +64,6 @@ class ModelRepository {
   static bool isValidModelId(String value) {
     final trimmed = value.trim();
     return _uuidPattern.hasMatch(trimmed) || _slugPattern.hasMatch(trimmed);
-  }
-
-  static bool isValidCategory(String value) {
-    final trimmed = value.trim();
-    return trimmed.isNotEmpty && _slugPattern.hasMatch(trimmed);
   }
 
   static String sanitizeQuery(String raw) {
@@ -82,19 +84,12 @@ class ModelRepository {
   }
 
   Future<List<ModelEntity>> fetchAllModels({
-    String? category,
     String? searchQuery,
   }) async {
     final client = _client;
     if (client == null) return const [];
 
-    var query = client.from(_table).select().eq('is_active', true);
-
-    if (category != null &&
-        category.isNotEmpty &&
-        category.toLowerCase() != 'all') {
-      query = query.contains('categories', [category.toLowerCase()]);
-    }
+    var query = client.from(_table).select(_publicColumns).eq('is_active', true);
 
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
       final term = sanitizeQuery(searchQuery);
@@ -120,7 +115,7 @@ class ModelRepository {
 
     final response = await client
         .from(_table)
-        .select()
+        .select(_publicColumns)
         .eq('is_active', true)
         .eq('is_featured', true)
         .order('updated_at', ascending: false)
@@ -141,7 +136,7 @@ class ModelRepository {
 
     final response = await client
         .from(_table)
-        .select()
+        .select(_publicColumns)
         .eq('is_active', true)
         .eq(isUuid ? 'id' : 'handle', isUuid ? trimmed : trimmed.toLowerCase())
         .maybeSingle();
@@ -162,8 +157,8 @@ class ModelRepository {
     try {
       await client.from(_analyticsTable).insert({
         'event_type': eventType,
-        'model_id': ?modelId,
-        'media_id': ?mediaId,
+        'model_id': modelId,
+        'media_id': mediaId,
         'metadata': metadata ?? <String, dynamic>{},
       });
     } catch (_) {}

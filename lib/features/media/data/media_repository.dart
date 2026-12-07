@@ -1,197 +1,142 @@
-import 'dart:async';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../../core/config/supabase_config.dart';
 import '../../directory/data/model_repository.dart';
-import '../../directory/domain/media_item.dart';
 
-export '../../directory/domain/media_item.dart'
-    show AnalyticsEventRecord, MediaItem, MediaType;
+enum MediaType { photo, video }
 
-class MediaRepository {
-  MediaRepository(this._client);
+class MediaItem {
+  final String id;
+  final String modelId;
+  final MediaType mediaType;
+  final String title;
+  final String mediaUrl;
+  final String thumbnailUrl;
+  final double aspectRatio;
+  final int sortOrder;
+  final bool isPublished;
 
-  final SupabaseClient? _client;
+  const MediaItem({
+    required this.id,
+    required this.modelId,
+    required this.mediaType,
+    required this.title,
+    required this.mediaUrl,
+    required this.thumbnailUrl,
+    required this.aspectRatio,
+    required this.sortOrder,
+    required this.isPublished,
+  });
 
-  static const String _table = 'media_items';
-  static const String _analyticsTable = 'analytics_events';
-  static const Duration _requestTimeout = Duration(seconds: 10);
-  static const int _maxSessionEvents = 200;
+  factory MediaItem.fromMap(Map<String, dynamic> map) {
+    final rawType = (map['media_type'] as String? ?? 'photo').toLowerCase();
+    final parsedType =
+        rawType == 'video' ? MediaType.video : MediaType.photo;
 
-  static final RegExp _uuidPattern = RegExp(
-    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
-    caseSensitive: false,
-  );
+    final rawMediaUrl = (map['media_url'] as String? ?? '').trim();
+    final rawThumbUrl = (map['thumbnail_url'] as String? ?? '').trim();
 
-  final List<AnalyticsEventRecord> _sessionEvents = [];
-
-  List<AnalyticsEventRecord> get sessionEvents =>
-      List.unmodifiable(_sessionEvents);
-
-  Future<String?> _resolveModelUuid(String modelIdOrSlug) async {
-    final trimmed = modelIdOrSlug.trim();
-    if (_uuidPattern.hasMatch(trimmed)) return trimmed;
-
-    final client = _client;
-    if (client == null) return null;
-
-    final row = await client
-        .from('models')
-        .select('id')
-        .eq('handle', trimmed.toLowerCase())
-        .maybeSingle()
-        .timeout(_requestTimeout);
-
-    return row?['id']?.toString();
+    return MediaItem(
+      id: map['id']?.toString() ?? '',
+      modelId: map['model_id']?.toString() ?? '',
+      mediaType: parsedType,
+      title: (map['title'] as String? ?? '').trim(),
+      mediaUrl: rawMediaUrl,
+      thumbnailUrl: rawThumbUrl.isNotEmpty ? rawThumbUrl : rawMediaUrl,
+      aspectRatio: _parseAspectRatio(map['aspect_ratio'], parsedType),
+      sortOrder: (map['sort_order'] as num?)?.toInt() ?? 0,
+      isPublished: map['is_published'] as bool? ?? true,
+    );
   }
 
+  static double _parseAspectRatio(dynamic raw, MediaType type) {
+    if (raw is num && raw > 0) {
+      return raw.toDouble();
+    }
+    if (raw is String && raw.contains(':')) {
+      final parts = raw.split(':');
+      if (parts.length == 2) {
+        final w = double.tryParse(parts[0].trim());
+        final h = double.tryParse(parts[1].trim());
+        if (w != null && h != null && h > 0) {
+          return w / h;
+        }
+      }
+    }
+    return type == MediaType.video ? (9 / 16) : (4 / 5);
+  }
+}
+
+class MediaRepository {
+  final SupabaseClient _client;
+
+  MediaRepository(this._client);
+
+  /// Fetches all published media items for a creator filtered only by [mediaType],
+  /// ignoring legacy categories (`lifestyle`, `tiktok`, `lingerie`, `all`, etc.).
+  Future<List<MediaItem>> fetchMediaByModel({
+    required String modelId,
+    required MediaType mediaType,
+  }) async {
+    if (!ModelRepository.isValidModelId(modelId)) {
+      throw const FormatException('Invalid creator identifier.');
+    }
+
+    final typeString = mediaType == MediaType.video ? 'video' : 'photo';
+
+    final response = await _client
+        .from('media_items')
+        .select(
+          'id, model_id, media_type, title, media_url, thumbnail_url, aspect_ratio, sort_order, is_published, created_at',
+        )
+        .eq('model_id', modelId)
+        .eq('media_type', typeString)
+        .eq('is_published', true)
+        .order('sort_order', ascending: true)
+        .order('created_at', ascending: false);
+
+    return (response as List<dynamic>)
+        .map((row) => MediaItem.fromMap(Map<String, dynamic>.from(row as Map)))
+        .toList();
+  }
+
+  /// Logs visitor telemetry (`photo_view`, `video_view`, `exclusive_click`)
+  /// without attaching category labels.
   Future<void> logEvent({
     required String modelId,
     String? mediaId,
-    required String category,
+    String? category,
     required String eventType,
   }) async {
+    if (!ModelRepository.isValidModelId(modelId)) return;
+
     try {
-      if (!ModelRepository.isValidModelId(modelId)) return;
-      final normalizedCat = category.toLowerCase();
-
-      if (_sessionEvents.length >= _maxSessionEvents) {
-        _sessionEvents.removeAt(0);
-      }
-      _sessionEvents.add(
-        AnalyticsEventRecord(
-          modelId: modelId,
-          mediaId: mediaId,
-          category: normalizedCat,
-          eventType: eventType,
-          timestamp: DateTime.now().toUtc(),
-        ),
-      );
-
-      final client = _client;
-      if (client == null) return;
-
-      final resolvedModelId = await _resolveModelUuid(modelId);
-      if (resolvedModelId == null) return;
-
-      await client.from(_analyticsTable).insert({
-        'model_id': resolvedModelId,
+      await _client.from('analytics_events').insert({
+        'model_id': modelId,
         if (mediaId != null && mediaId.isNotEmpty) 'media_id': mediaId,
         'event_type': eventType,
-        'metadata': {'category': normalizedCat},
       });
-    } catch (e) {
-      debugPrint('[Telemetry] skipped: $e');
-    }
-  }
-
-  Future<List<MediaItem>> fetchMedia({
-    required String modelId,
-    required String category,
-    required MediaType mediaType,
-  }) async {
-    if (!ModelRepository.isValidModelId(modelId) ||
-        !ModelRepository.isValidCategory(category)) {
-      throw const RepositoryException('Invalid media request parameters.');
-    }
-
-    final client = _client;
-    if (client == null) return const [];
-
-    try {
-      final resolvedModelId = await _resolveModelUuid(modelId);
-      if (resolvedModelId == null) return const [];
-
-      var query = client
-          .from(_table)
-          .select()
-          .eq('model_id', resolvedModelId)
-          .eq('media_type', mediaType.name)
-          .eq('is_published', true);
-
-      if (category.isNotEmpty && category.toLowerCase() != 'all') {
-        query = query.eq('category', category.toLowerCase());
-      }
-
-      final response = await query
-          .order('sort_order', ascending: true)
-          .order('created_at', ascending: false)
-          .timeout(_requestTimeout);
-
-      return (response as List<dynamic>)
-          .map((row) => MediaItem.fromJson(row as Map<String, dynamic>))
-          .toList();
-    } on TimeoutException catch (e) {
-      throw RepositoryException('Media load timed out. Please retry.', e);
-    } catch (e) {
-      throw RepositoryException('Unable to load media gallery.', e);
-    }
-  }
-
-  Future<List<MediaItem>> fetchMediaByModel(
-    String modelId, {
-    String? mediaType,
-  }) async {
-    if (!ModelRepository.isValidModelId(modelId)) {
-      throw const RepositoryException('Invalid model identifier.');
-    }
-
-    final client = _client;
-    if (client == null) return const [];
-
-    try {
-      final resolvedModelId = await _resolveModelUuid(modelId);
-      if (resolvedModelId == null) return const [];
-
-      var query = client
-          .from(_table)
-          .select()
-          .eq('model_id', resolvedModelId)
-          .eq('is_published', true);
-
-      if (mediaType != null && mediaType.isNotEmpty) {
-        query = query.eq('media_type', mediaType.toLowerCase());
-      }
-
-      final response = await query
-          .order('sort_order', ascending: true)
-          .order('created_at', ascending: false)
-          .timeout(_requestTimeout);
-
-      return (response as List<dynamic>)
-          .map((row) => MediaItem.fromJson(row as Map<String, dynamic>))
-          .toList();
-    } on TimeoutException catch (e) {
-      throw RepositoryException('Media load timed out. Please retry.', e);
-    } catch (e) {
-      throw RepositoryException('Unable to load creator media.', e);
+    } catch (_) {
+      // Telemetry failures should never disrupt media playback or gallery browsing.
     }
   }
 }
 
 final mediaRepositoryProvider = Provider<MediaRepository>((ref) {
-  return MediaRepository(SupabaseConfig.clientOrNull);
+  return MediaRepository(Supabase.instance.client);
 });
 
-final modelMediaProvider =
-    FutureProvider.family<List<MediaItem>, String>((ref, modelId) async {
-  return ref.watch(mediaRepositoryProvider).fetchMediaByModel(modelId);
-});
-
-typedef MediaQueryArgs = ({
+typedef MediaQueryParams = ({
   String modelId,
   String category,
   MediaType mediaType,
 });
 
 final mediaListProvider =
-    FutureProvider.family<List<MediaItem>, MediaQueryArgs>((ref, args) async {
-  return ref.watch(mediaRepositoryProvider).fetchMedia(
-        modelId: args.modelId,
-        category: args.category,
-        mediaType: args.mediaType,
+    FutureProvider.family<List<MediaItem>, MediaQueryParams>(
+        (ref, params) async {
+  return ref.watch(mediaRepositoryProvider).fetchMediaByModel(
+        modelId: params.modelId,
+        mediaType: params.mediaType,
       );
 });

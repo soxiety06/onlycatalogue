@@ -4,7 +4,8 @@ class ModelEntity {
     required this.name,
     required this.handle,
     required this.bio,
-    required this.categories,
+    this.categories = const <String>['all'],
+    this.blockedCountries = const <String>[],
     this.exclusiveUrl = '',
     this.coverFrontUrl = '',
     this.coverBackUrl = '',
@@ -12,6 +13,9 @@ class ModelEntity {
     this.categoryCovers = const <String, String>{},
     this.categoryHovers = const <String, String>{},
     this.mediaCount = 0,
+    this.ratingAvg = 0.0,
+    this.ratingCount = 0,
+    this.viewCount = 0,
     this.isFeatured = false,
     this.isActive = true,
     this.createdAt,
@@ -23,6 +27,7 @@ class ModelEntity {
   final String handle;
   final String bio;
   final List<String> categories;
+  final List<String> blockedCountries;
   final String exclusiveUrl;
   final String coverFrontUrl;
   final String coverBackUrl;
@@ -30,6 +35,9 @@ class ModelEntity {
   final Map<String, String> categoryCovers;
   final Map<String, String> categoryHovers;
   final int mediaCount;
+  final double ratingAvg;
+  final int ratingCount;
+  final int viewCount;
   final bool isFeatured;
   final bool isActive;
   final DateTime? createdAt;
@@ -54,9 +62,7 @@ class ModelEntity {
 
   String categoryHoverUrls(String category) {
     final key = category.toLowerCase();
-    return categoryHovers[key] ??
-        categoryCovers[key] ??
-        backImageUrl;
+    return categoryHovers[key] ?? categoryCovers[key] ?? backImageUrl;
   }
 
   factory ModelEntity.fromJson(Map<String, dynamic> json) {
@@ -67,7 +73,15 @@ class ModelEntity {
             .where((e) => e.isNotEmpty)
             .toList()
         : <String>[];
-    final parsedCategories = list.isNotEmpty ? list : <String>['lifestyle'];
+    final parsedCategories = list.isNotEmpty ? list : <String>['all'];
+
+    final rawBlocked = json['blocked_countries'];
+    final parsedBlocked = rawBlocked is List
+        ? rawBlocked
+            .map((e) => e.toString().trim().toUpperCase())
+            .where((e) => e.length == 2)
+            .toList()
+        : const <String>[];
 
     Map<String, String> parseStringMap(dynamic raw) {
       if (raw is Map) {
@@ -84,6 +98,7 @@ class ModelEntity {
       handle: (json['handle'] ?? '').toString(),
       bio: (json['bio'] ?? '').toString(),
       categories: parsedCategories,
+      blockedCountries: parsedBlocked,
       exclusiveUrl:
           (json['exclusive_url'] ?? json['onlyfans_url'] ?? '').toString(),
       coverFrontUrl:
@@ -94,6 +109,9 @@ class ModelEntity {
       categoryCovers: parseStringMap(json['category_covers']),
       categoryHovers: parseStringMap(json['category_hovers']),
       mediaCount: (json['media_count'] as num?)?.toInt() ?? 0,
+      ratingAvg: (json['rating_avg'] as num?)?.toDouble() ?? 0.0,
+      ratingCount: (json['rating_count'] as num?)?.toInt() ?? 0,
+      viewCount: (json['view_count'] as num?)?.toInt() ?? 0,
       isFeatured: json['is_featured'] as bool? ?? false,
       isActive: json['is_active'] as bool? ?? true,
       createdAt: json['created_at'] != null
@@ -112,6 +130,7 @@ class ModelEntity {
       'handle': handle,
       'bio': bio,
       'categories': categories,
+      'blocked_countries': blockedCountries,
       'exclusive_url': exclusiveUrl,
       'cover_front_url': coverFrontUrl,
       'cover_back_url': coverBackUrl,
@@ -119,6 +138,9 @@ class ModelEntity {
       'category_covers': categoryCovers,
       'category_hovers': categoryHovers,
       'media_count': mediaCount,
+      'rating_avg': ratingAvg,
+      'rating_count': ratingCount,
+      'view_count': viewCount,
       'is_featured': isFeatured,
       'is_active': isActive,
     };

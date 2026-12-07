@@ -4,10 +4,21 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/seo_meta_updater.dart';
 import '../../../core/widgets/gradient_scaffold.dart';
 import '../../../core/widgets/stacked_card.dart';
+import '../data/geo_and_rating_service.dart';
 import '../data/model_repository.dart';
 import '../domain/model_entity.dart';
+
+enum DirectorySortOption {
+  featured,      // Spotlight / Default curated order
+  highestRated,  // ratingAvg DESC, then ratingCount DESC
+  mostVisited,   // viewCount DESC
+  mostMedia,     // mediaCount DESC
+  newest,        // createdAt DESC
+  verified5Star, // Filter: ratingAvg >= 4.5 & ratingCount >= 1
+}
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -19,20 +30,38 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
-  String _selectedCategory = 'all';
+  DirectorySortOption _sortOption = DirectorySortOption.featured;
   bool _isNavigating = false;
-
-  static const _categories = [
-    {'id': 'all', 'label': 'All Creators'},
-    {'id': 'lifestyle', 'label': 'Lifestyle'},
-    {'id': 'tiktok', 'label': 'Tiktok'},
-    {'id': 'lingerie', 'label': 'Lingerie'},
-  ];
 
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  String _sortLabel(DirectorySortOption option) {
+    switch (option) {
+      case DirectorySortOption.featured:
+        return 'Featured';
+      case DirectorySortOption.highestRated:
+        return 'Highest Rated';
+      case DirectorySortOption.mostVisited:
+        return 'Most Visited';
+      case DirectorySortOption.mostMedia:
+        return 'Most Media';
+      case DirectorySortOption.newest:
+        return 'Newest';
+      case DirectorySortOption.verified5Star:
+        return '4.5★ & Up';
+    }
+  }
+
+  String _cardSublabel(ModelEntity model) {
+    final parts = <String>['${model.mediaCount} items'];
+    if (model.ratingCount > 0) {
+      parts.add('★ ${model.ratingAvg.toStringAsFixed(1)}');
+    }
+    return parts.join(' • ');
   }
 
   Future<void> _handleModelTap(ModelEntity model) async {
@@ -52,7 +81,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       final isVerified = ref.read(ageVerifiedProvider);
       if (isVerified) {
         if (mounted) {
-          context.push('/model/${Uri.encodeComponent(model.id)}');
+          final slugOrId = model.handle.isNotEmpty ? model.handle : model.id;
+          context.push('/creator/${Uri.encodeComponent(slugOrId)}');
         }
         return;
       }
@@ -103,7 +133,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
       if (confirmed == true && mounted) {
         ref.read(ageVerifiedProvider.notifier).verify();
-        context.push('/model/${Uri.encodeComponent(model.id)}');
+        final slugOrId = model.handle.isNotEmpty ? model.handle : model.id;
+        context.push('/creator/${Uri.encodeComponent(slugOrId)}');
       }
     } catch (_) {
       if (mounted) {
@@ -121,6 +152,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final modelsAsync = ref.watch(modelsListProvider);
+    final visitorCountry = ref.watch(visitorCountryProvider).value ?? '';
 
     return GradientScaffold(
       body: modelsAsync.when(
@@ -167,10 +199,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         ),
         data: (models) {
-          if (models.isEmpty) {
+          // 1. Apply per-creator geo-blocking based on visitor's ISO-2 country
+          final geoVisibleModels = models.where((m) {
+            if (visitorCountry.isEmpty) return true;
+            return !m.blockedCountries.contains(visitorCountry);
+          }).toList();
+
+          if (geoVisibleModels.isEmpty) {
             return const Center(
               child: Text(
-                'No models available yet.',
+                'No creators available in your region yet.',
                 style: TextStyle(
                   fontWeight: FontWeight.w600,
                   fontSize: 16,
@@ -180,21 +218,87 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             );
           }
 
-          final featuredModel = models.firstWhere(
+          // 2. If the #1 featured creator is geo-blocked for this visitor,
+          //    the next unblocked featured/top creator automatically moves to the top.
+          final featuredModel = geoVisibleModels.firstWhere(
             (m) => m.isModelOfTheWeek,
-            orElse: () => models.first,
+            orElse: () => geoVisibleModels.first,
           );
+
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            SeoMetaUpdater.updatePageMeta(
+              title:
+                  'OnlyCatalogue — Top Instagram Models, Popular Creators & Portfolio Galleries',
+              description:
+                  'Explore OnlyCatalogue, the verified creator and influencer directory to find top Instagram models, famous TikTok creators, photo portfolio galleries, and video previews.',
+              canonicalPath: '/',
+              imageUrl: featuredModel.coverFrontUrl,
+              jsonLd: {
+                '@context': 'https://schema.org',
+                '@type': 'CollectionPage',
+                'name':
+                    'OnlyCatalogue — Top Instagram Models & Content Creator Directory',
+                'description':
+                    'Curated directory of top Instagram models, popular female creators, TikTok famous creators, and verified portfolio galleries.',
+                'mainEntity': {
+                  '@type': 'ItemList',
+                  'itemListElement': [
+                    for (var i = 0; i < geoVisibleModels.take(20).length; i++)
+                      {
+                        '@type': 'ListItem',
+                        'position': i + 1,
+                        'name': geoVisibleModels[i].name,
+                        'url':
+                            'https://onlycatalogue.com/creator/${Uri.encodeComponent(geoVisibleModels[i].handle.isNotEmpty ? geoVisibleModels[i].handle : geoVisibleModels[i].id)}',
+                      },
+                  ],
+                },
+              },
+            );
+          });
 
           final sanitizedSearch =
               ModelRepository.sanitizeQuery(_searchQuery).toLowerCase();
 
-          final filteredModels = models.where((m) {
-            final matchesName = m.name.toLowerCase().contains(sanitizedSearch) ||
+          final filteredModels = geoVisibleModels.where((m) {
+            return m.name.toLowerCase().contains(sanitizedSearch) ||
                 m.handle.toLowerCase().contains(sanitizedSearch);
-            final matchesCategory = _selectedCategory == 'all' ||
-                m.categories.contains(_selectedCategory);
-            return matchesName && matchesCategory;
           }).toList();
+
+          // 3. Apply directory sort / rating filter
+          switch (_sortOption) {
+            case DirectorySortOption.highestRated:
+              filteredModels.sort((a, b) {
+                final cmp = b.ratingAvg.compareTo(a.ratingAvg);
+                return cmp != 0 ? cmp : b.ratingCount.compareTo(a.ratingCount);
+              });
+              break;
+            case DirectorySortOption.mostVisited:
+              filteredModels.sort((a, b) => b.viewCount.compareTo(a.viewCount));
+              break;
+            case DirectorySortOption.mostMedia:
+              filteredModels
+                  .sort((a, b) => b.mediaCount.compareTo(a.mediaCount));
+              break;
+            case DirectorySortOption.newest:
+              filteredModels.sort((a, b) {
+                final aDate =
+                    a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+                final bDate =
+                    b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+                return bDate.compareTo(aDate);
+              });
+              break;
+            case DirectorySortOption.verified5Star:
+              filteredModels.removeWhere(
+                (m) => m.ratingAvg < 4.5 || m.ratingCount == 0,
+              );
+              filteredModels.sort((a, b) => b.ratingAvg.compareTo(a.ratingAvg));
+              break;
+            case DirectorySortOption.featured:
+              break;
+          }
 
           return SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
@@ -219,7 +323,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   setState(() {
                                     _searchController.clear();
                                     _searchQuery = '';
-                                    _selectedCategory = 'all';
+                                    _sortOption = DirectorySortOption.featured;
                                   });
                                 },
                                 child: SizedBox(
@@ -273,7 +377,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                     ),
                                     const SizedBox(width: 8),
                                     Text(
-                                      '${models.length} Verified Creators',
+                                      '${geoVisibleModels.length} Verified Creators',
                                       style: const TextStyle(
                                         color: Colors.white70,
                                         fontSize: 12,
@@ -290,7 +394,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
                     const SizedBox(height: 18),
 
-                    // 2. Split Editorial Hero Banner (Enlarged Model of the Week)
+                    // 2. Split Editorial Hero Banner (Model of the Week)
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final isMobile = constraints.maxWidth < 760;
@@ -350,14 +454,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       },
                     ),
 
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 16),
 
-                    // 3. Dark Glass Search & Category Filter Bar
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
+                    const Text(
+                      'Browse verified profiles, photo portfolio galleries, and video previews from top Instagram models and popular content creators.',
+                      style: TextStyle(
+                        color: Colors.white60,
+                        fontSize: 13,
+                        height: 1.4,
                       ),
+                      textAlign: TextAlign.center,
+                    ),
+
+                    const SizedBox(height: 18),
+
+                    // 3. Dark Glass Search Bar + Sort / Rating Filter Chips
+                    Container(
+                      padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
                         color: AppTheme.surfaceDark.withValues(alpha: 0.85),
                         borderRadius: BorderRadius.circular(18),
@@ -365,93 +478,76 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           color: Colors.white.withValues(alpha: 0.09),
                         ),
                       ),
-                      child: Wrap(
-                        spacing: 12,
-                        runSpacing: 12,
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          SizedBox(
-                            width: 310,
-                            child: TextField(
-                              controller: _searchController,
-                              maxLength: 60,
-                              style: const TextStyle(color: Colors.white),
-                              onChanged: (val) =>
-                                  setState(() => _searchQuery = val),
-                              decoration: InputDecoration(
-                                counterText: '',
-                                hintText: 'Search creators...',
-                                hintStyle: const TextStyle(
-                                  color: Colors.white38,
-                                ),
-                                prefixIcon: const Icon(
-                                  Icons.search_rounded,
-                                  size: 20,
-                                  color: Colors.white54,
-                                ),
-                                suffixIcon: _searchQuery.isNotEmpty
-                                    ? IconButton(
-                                        icon: const Icon(
-                                          Icons.close_rounded,
-                                          size: 18,
-                                          color: Colors.white54,
-                                        ),
-                                        onPressed: () {
-                                          _searchController.clear();
-                                          setState(() => _searchQuery = '');
-                                        },
-                                      )
-                                    : null,
-                                filled: true,
-                                fillColor: Colors.white.withValues(alpha: 0.06),
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                  vertical: 10,
-                                ),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  borderSide: BorderSide.none,
-                                ),
+                          TextField(
+                            controller: _searchController,
+                            maxLength: 60,
+                            style: const TextStyle(color: Colors.white),
+                            onChanged: (val) =>
+                                setState(() => _searchQuery = val),
+                            decoration: InputDecoration(
+                              counterText: '',
+                              hintText: 'Find content creators & top models...',
+                              hintStyle: const TextStyle(
+                                color: Colors.white38,
+                              ),
+                              prefixIcon: const Icon(
+                                Icons.search_rounded,
+                                size: 20,
+                                color: Colors.white54,
+                              ),
+                              suffixIcon: _searchQuery.isNotEmpty
+                                  ? IconButton(
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 18,
+                                        color: Colors.white54,
+                                      ),
+                                      onPressed: () {
+                                        _searchController.clear();
+                                        setState(() => _searchQuery = '');
+                                      },
+                                    )
+                                  : null,
+                              filled: true,
+                              fillColor: Colors.white.withValues(alpha: 0.06),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 10,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide.none,
                               ),
                             ),
                           ),
+                          const SizedBox(height: 12),
                           Wrap(
                             spacing: 8,
                             runSpacing: 8,
-                            children: _categories.map((cat) {
-                              final isSelected = _selectedCategory == cat['id'];
+                            children: DirectorySortOption.values.map((option) {
+                              final isSelected = _sortOption == option;
                               return ChoiceChip(
-                                label: Text(cat['label']!),
+                                label: Text(_sortLabel(option)),
                                 selected: isSelected,
-                                showCheckmark: false,
-                                onSelected: (_) {
-                                  setState(
-                                    () => _selectedCategory = cat['id']!,
-                                  );
-                                },
+                                onSelected: (_) =>
+                                    setState(() => _sortOption = option),
                                 selectedColor: AppTheme.accentRose,
-                                backgroundColor: Colors.white.withValues(
-                                  alpha: 0.06,
-                                ),
+                                backgroundColor:
+                                    Colors.white.withValues(alpha: 0.06),
                                 labelStyle: TextStyle(
                                   color: isSelected
                                       ? Colors.white
                                       : Colors.white70,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w700,
-                                  fontSize: 13,
                                 ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 7,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  side: BorderSide(
-                                    color: isSelected
-                                        ? AppTheme.accentRose
-                                        : Colors.white.withValues(alpha: 0.08),
-                                  ),
+                                side: BorderSide(
+                                  color: isSelected
+                                      ? AppTheme.accentRose
+                                      : Colors.white.withValues(alpha: 0.10),
                                 ),
                               );
                             }).toList(),
@@ -472,7 +568,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             padding: EdgeInsets.symmetric(vertical: 48),
                             child: Center(
                               child: Text(
-                                'No creators match your search.',
+                                'No creators match your filter.',
                                 style: TextStyle(
                                   fontWeight: FontWeight.w700,
                                   fontSize: 15,
@@ -513,7 +609,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               },
                               child: StackedCard(
                                 label: model.name,
-                                sublabel: '${model.mediaCount} items',
+                                sublabel: _cardSublabel(model),
                                 onTap: () => _handleModelTap(model),
                                 secondaryChild: _buildHoverImage(
                                   model.hoverImageUrl,
@@ -548,7 +644,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         isHero: true,
         badgeText: 'MODEL OF THE WEEK',
         label: featuredModel.name,
-        sublabel: '${featuredModel.mediaCount} items',
+        sublabel: _cardSublabel(featuredModel),
         onTap: () => _handleModelTap(featuredModel),
         secondaryChild: _buildHoverImage(
           featuredModel.hoverImageUrl,
@@ -568,24 +664,49 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          decoration: BoxDecoration(
-            color: AppTheme.accentRose.withValues(alpha: 0.16),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: AppTheme.accentRose.withValues(alpha: 0.4),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          alignment: centered ? WrapAlignment.center : WrapAlignment.start,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(
+                color: AppTheme.accentRose.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: AppTheme.accentRose.withValues(alpha: 0.4),
+                ),
+              ),
+              child: const Text(
+                'FEATURED SPOTLIGHT',
+                style: TextStyle(
+                  color: AppTheme.accentRose,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.0,
+                ),
+              ),
             ),
-          ),
-          child: const Text(
-            'FEATURED SPOTLIGHT',
-            style: TextStyle(
-              color: AppTheme.accentRose,
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 1.0,
-            ),
-          ),
+            if (featuredModel.ratingCount > 0)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: AppTheme.accentGold.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  '★ ${featuredModel.ratingAvg.toStringAsFixed(1)} (${featuredModel.ratingCount})',
+                  style: const TextStyle(
+                    color: AppTheme.accentGold,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+          ],
         ),
         const SizedBox(height: 14),
         Text(
@@ -610,33 +731,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             textAlign: centered ? TextAlign.center : TextAlign.left,
           ),
         ],
-        const SizedBox(height: 18),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          alignment: centered ? WrapAlignment.center : WrapAlignment.start,
-          children: featuredModel.categories.map((cat) {
-            final label = cat.isNotEmpty
-                ? cat[0].toUpperCase() + cat.substring(1)
-                : cat;
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.07),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-              ),
-              child: Text(
-                label,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            );
-          }).toList(),
-        ),
         const SizedBox(height: 24),
         ElevatedButton.icon(
           onPressed: () => _handleModelTap(featuredModel),

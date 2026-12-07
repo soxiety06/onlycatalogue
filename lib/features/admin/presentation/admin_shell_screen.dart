@@ -5,8 +5,10 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:web/web.dart' as web;
 
+import '../../../core/constants/countries.dart';
 import '../../../core/widgets/gradient_scaffold.dart';
 import '../../directory/data/model_repository.dart';
 import '../../directory/domain/media_item.dart';
@@ -76,13 +78,16 @@ Future<List<_PickedFile>> _pickFiles({
     if (!completer.isCompleted) completer.complete(results);
   });
 
-  web.window.addEventListener('focus', ((web.Event _) {
-    Timer(const Duration(milliseconds: 300), () {
-      if (!changeStarted && !completer.isCompleted) {
-        completer.complete(const []);
-      }
-    });
-  }).toJS);
+  web.window.addEventListener(
+    'focus',
+    ((web.Event _) {
+      Timer(const Duration(milliseconds: 300), () {
+        if (!changeStarted && !completer.isCompleted) {
+          completer.complete(const []);
+        }
+      });
+    }).toJS,
+  );
 
   input.click();
   return completer.future;
@@ -155,18 +160,163 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
     return confirmed ?? false;
   }
 
+  Future<void> _openCountryPickerDialog(
+    BuildContext parentContext,
+    Set<String> selectedCodes,
+    VoidCallback onSelectionChanged,
+  ) async {
+    final searchCtrl = TextEditingController();
+    String query = '';
+
+    await showDialog<void>(
+      context: parentContext,
+      builder: (pickerCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setPickerState) {
+            final filtered = kAllCountries.where((c) {
+              if (query.isEmpty) return true;
+              final q = query.toLowerCase();
+              return c.name.toLowerCase().contains(q) ||
+                  c.code.toLowerCase().contains(q);
+            }).toList();
+
+            return AlertDialog(
+              backgroundColor: const Color(0xFF141622),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+              ),
+              title: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Select Blocked Countries',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (selectedCodes.isNotEmpty)
+                    TextButton(
+                      onPressed: () {
+                        setPickerState(() => selectedCodes.clear());
+                        onSelectionChanged();
+                      },
+                      child: const Text(
+                        'Clear All',
+                        style: TextStyle(color: Color(0xFFFCA5A5)),
+                      ),
+                    ),
+                ],
+              ),
+              content: SizedBox(
+                width: 440,
+                height: 420,
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: searchCtrl,
+                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                      onChanged: (val) => setPickerState(() => query = val),
+                      decoration: InputDecoration(
+                        hintText: 'Search country name or ISO code (e.g. US)...',
+                        hintStyle: const TextStyle(color: Colors.white38),
+                        prefixIcon: const Icon(
+                          Icons.search_rounded,
+                          color: Colors.white54,
+                          size: 20,
+                        ),
+                        filled: true,
+                        fillColor: Colors.white.withValues(alpha: 0.06),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: filtered.length,
+                        itemBuilder: (_, index) {
+                          final country = filtered[index];
+                          final checked = selectedCodes.contains(country.code);
+                          return CheckboxListTile(
+                            dense: true,
+                            value: checked,
+                            activeColor: const Color(0xFFFF4D6D),
+                            checkColor: Colors.white,
+                            title: Text(
+                              '${country.name} (${country.code})',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                              ),
+                            ),
+                            onChanged: (val) {
+                              setPickerState(() {
+                                if (val == true) {
+                                  selectedCodes.add(country.code);
+                                } else {
+                                  selectedCodes.remove(country.code);
+                                }
+                              });
+                              onSelectionChanged();
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                ElevatedButton(
+                  onPressed: () => Navigator.of(pickerCtx).pop(),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFF4D6D),
+                    foregroundColor: Colors.white,
+                  ),
+                  child: Text('Done (${selectedCodes.length} blocked)'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    searchCtrl.dispose();
+  }
+
   Future<void> _openCreatorDialog({ModelEntity? existing}) async {
     final isEdit = existing != null;
+    String initialPrivateLink = existing?.exclusiveUrl ?? '';
+
+    if (isEdit) {
+      try {
+        final row = await Supabase.instance.client
+            .from('creator_private_links')
+            .select('destination_url')
+            .eq('model_id', existing.id)
+            .maybeSingle();
+        final vaultUrl = (row?['destination_url'] as String? ?? '').trim();
+        if (vaultUrl.isNotEmpty) {
+          initialPrivateLink = vaultUrl;
+        }
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
+
     final nameCtrl = TextEditingController(text: existing?.displayName ?? '');
     final handleCtrl = TextEditingController(text: existing?.handle ?? '');
     final bioCtrl = TextEditingController(text: existing?.bio ?? '');
-    final exclusiveCtrl =
-        TextEditingController(text: existing?.exclusiveUrl ?? '');
-    final categoriesCtrl = TextEditingController(
-      text: existing != null && existing.categories.isNotEmpty
-          ? existing.categories.join(', ')
-          : 'lifestyle, glamour',
-    );
+    final exclusiveCtrl = TextEditingController(text: initialPrivateLink);
+    final blockedCountries = <String>{
+      ...(existing?.blockedCountries ?? const <String>[]),
+    };
     bool isFeatured = existing?.isFeatured ?? false;
     _PickedFile? frontCover;
     _PickedFile? backCover;
@@ -209,13 +359,12 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
 
               try {
                 final repo = ref.read(adminRepositoryProvider);
-                final cats = categoriesCtrl.text
-                    .split(',')
-                    .map((e) => e.trim().toLowerCase())
-                    .where((e) => e.isNotEmpty)
-                    .toList();
-                final finalCats = cats.isEmpty ? ['lifestyle'] : cats;
+                final supabase = Supabase.instance.client;
+                final sortedBlocked = blockedCountries.toList()..sort();
+                final rawLink = exclusiveCtrl.text.trim();
 
+                // Store destination link strictly in creator_private_links (crawler-proof)
+                // and leave exclusive_url null on public.models so crawlers cannot read it.
                 late final ModelEntity model;
                 if (isEdit) {
                   model = await repo.updateModelProfile(existing.id, {
@@ -225,10 +374,9 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                         .toLowerCase()
                         .replaceAll('@', ''),
                     'bio': bioCtrl.text.trim(),
-                    'categories': finalCats,
-                    'exclusive_url': exclusiveCtrl.text.trim().isEmpty
-                        ? null
-                        : exclusiveCtrl.text.trim(),
+                    'categories': const ['all'],
+                    'blocked_countries': sortedBlocked,
+                    'exclusive_url': null,
                     'is_featured': isFeatured,
                   });
                 } else {
@@ -236,12 +384,31 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                     displayName: nameCtrl.text,
                     handle: handleCtrl.text,
                     bio: bioCtrl.text,
-                    categories: finalCats,
-                    exclusiveUrl: exclusiveCtrl.text.trim().isEmpty
-                        ? null
-                        : exclusiveCtrl.text.trim(),
+                    categories: const ['all'],
+                    exclusiveUrl: null,
                     isFeatured: isFeatured,
                   );
+                  if (sortedBlocked.isNotEmpty) {
+                    await repo.updateModelProfile(model.id, {
+                      'blocked_countries': sortedBlocked,
+                    });
+                  }
+                }
+
+                if (rawLink.isNotEmpty) {
+                  await supabase.from('creator_private_links').upsert(
+                    {
+                      'model_id': model.id,
+                      'destination_url': rawLink,
+                      'updated_at': DateTime.now().toUtc().toIso8601String(),
+                    },
+                    onConflict: 'model_id',
+                  );
+                } else {
+                  await supabase
+                      .from('creator_private_links')
+                      .delete()
+                      .eq('model_id', model.id);
                 }
 
                 final updates = <String, dynamic>{};
@@ -291,7 +458,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                 ),
               ),
               content: SizedBox(
-                width: 480,
+                width: 500,
                 child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -317,15 +484,103 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                       ),
                       const SizedBox(height: 12),
                       _DialogField(
-                        controller: categoriesCtrl,
-                        label: 'Categories (comma-separated)',
-                        hint: 'lifestyle, glamour, fitness',
-                      ),
-                      const SizedBox(height: 12),
-                      _DialogField(
                         controller: exclusiveCtrl,
-                        label: 'Exclusive Link (HTTPS)',
+                        label: 'Protected Destination Link (HTTPS • Bot-Cloaked)',
                         hint: 'https://...',
+                      ),
+                      const SizedBox(height: 14),
+                      // Geo-Block Countries Selector
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.10),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.public_off_rounded,
+                                      color: Color(0xFFFCA5A5),
+                                      size: 18,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'Geo-Blocked Countries (${blockedCountries.length})',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                TextButton.icon(
+                                  onPressed: saving
+                                      ? null
+                                      : () => _openCountryPickerDialog(
+                                            ctx,
+                                            blockedCountries,
+                                            () => setDialogState(() {}),
+                                          ),
+                                  icon: const Icon(Icons.add_rounded, size: 17),
+                                  label: const Text('Manage'),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: const Color(0xFF00AEEF),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (blockedCountries.isEmpty)
+                              const Text(
+                                'Visible worldwide (no countries blocked).',
+                                style: TextStyle(
+                                  color: Colors.white54,
+                                  fontSize: 12,
+                                ),
+                              )
+                            else
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: (blockedCountries.toList()..sort())
+                                    .map((code) {
+                                  final match = kAllCountries
+                                      .where((c) => c.code == code)
+                                      .toList();
+                                  final label = match.isNotEmpty
+                                      ? '${match.first.name} ($code)'
+                                      : code;
+                                  return InputChip(
+                                    label: Text(
+                                      label,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                    backgroundColor: const Color(0xFF7F1D1D)
+                                        .withValues(alpha: 0.55),
+                                    deleteIconColor: Colors.white70,
+                                    onDeleted: saving
+                                        ? null
+                                        : () => setDialogState(
+                                              () =>
+                                                  blockedCountries.remove(code),
+                                            ),
+                                  );
+                                }).toList(),
+                              ),
+                          ],
+                        ),
                       ),
                       const SizedBox(height: 14),
                       Row(
@@ -431,7 +686,6 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
     handleCtrl.dispose();
     bioCtrl.dispose();
     exclusiveCtrl.dispose();
-    categoriesCtrl.dispose();
 
     if (saved == true) {
       _invalidateAll(existing?.id);
@@ -469,9 +723,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
           modelId: model.id,
           mediaUrl: url,
           mediaType: isVideo ? 'video' : 'photo',
-          category: model.categories.isNotEmpty
-              ? model.categories.first
-              : 'lifestyle',
+          category: 'all',
           aspectRatio: isVideo ? '9:16' : '4:5',
         );
         uploadedCount++;
@@ -797,7 +1049,10 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Text(
                                 model.displayName,
@@ -807,24 +1062,27 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              const SizedBox(width: 8),
                               if (model.isFeatured)
                                 const _Badge(
                                   text: 'SPOTLIGHT',
                                   color: Color(0xFFFF4D6D),
                                 ),
-                              if (!model.isActive) ...[
-                                const SizedBox(width: 6),
+                              if (!model.isActive)
                                 const _Badge(
                                   text: 'HIDDEN',
                                   color: Colors.amber,
                                 ),
-                              ],
+                              if (model.blockedCountries.isNotEmpty)
+                                _Badge(
+                                  text:
+                                      '${model.blockedCountries.length} GEO-BLOCKED',
+                                  color: const Color(0xFFFCA5A5),
+                                ),
                             ],
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '@${model.handle} • ${model.mediaCount} media • ${model.categories.join(", ")}',
+                            '@${model.handle} • ${model.mediaCount} media • ★ ${model.ratingAvg.toStringAsFixed(1)} (${model.ratingCount}) • ${model.viewCount} views',
                             style: const TextStyle(
                               color: Colors.white60,
                               fontSize: 13,
@@ -1069,7 +1327,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                               children: [
                                 Expanded(
                                   child: Text(
-                                    '${item.mediaType.name.toUpperCase()} • ${item.category}',
+                                    item.mediaType.name.toUpperCase(),
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
                                       color: Colors.white70,
