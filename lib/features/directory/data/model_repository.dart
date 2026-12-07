@@ -59,7 +59,9 @@ class ModelRepository {
     caseSensitive: false,
   );
 
-  static final RegExp _slugPattern = RegExp(r'^[a-zA-Z0-9._-]{1,64}$');
+  static final RegExp _slugPattern = RegExp(r'^@?[a-zA-Z0-9._-]{1,64}$');
+
+  static bool isUuid(String value) => _uuidPattern.hasMatch(value.trim());
 
   static bool isValidModelId(String value) {
     final trimmed = value.trim();
@@ -132,17 +134,31 @@ class ModelRepository {
 
     final trimmed = idOrSlug.trim();
     if (trimmed.isEmpty) return null;
-    final isUuid = _uuidPattern.hasMatch(trimmed);
 
-    final response = await client
-        .from(_table)
-        .select(_publicColumns)
-        .eq('is_active', true)
-        .eq(isUuid ? 'id' : 'handle', isUuid ? trimmed : trimmed.toLowerCase())
-        .maybeSingle();
+    final baseQuery =
+        client.from(_table).select(_publicColumns).eq('is_active', true);
 
-    if (response == null) return null;
-    return ModelEntity.fromJson(response);
+    if (isUuid(trimmed)) {
+      final response = await baseQuery.eq('id', trimmed).maybeSingle();
+      return response == null ? null : ModelEntity.fromJson(response);
+    }
+
+    final cleanHandle =
+        trimmed.startsWith('@') ? trimmed.substring(1) : trimmed;
+    final response =
+        await baseQuery.ilike('handle', cleanHandle).maybeSingle();
+
+    return response == null ? null : ModelEntity.fromJson(response);
+  }
+
+  /// Resolves a creator slug (`katyasun`) or UUID to the canonical UUID (`models.id`).
+  Future<String?> resolveModelUuid(String idOrSlug) async {
+    final trimmed = idOrSlug.trim();
+    if (trimmed.isEmpty) return null;
+    if (isUuid(trimmed)) return trimmed;
+
+    final model = await fetchModelByIdOrSlug(trimmed);
+    return model?.id;
   }
 
   Future<void> logAnalyticsEvent({
@@ -154,10 +170,13 @@ class ModelRepository {
     final client = _client;
     if (client == null) return;
 
+    final resolvedModelId =
+        modelId == null ? null : await resolveModelUuid(modelId);
+
     try {
       await client.from(_analyticsTable).insert({
         'event_type': eventType,
-        'model_id': modelId,
+        'model_id': resolvedModelId,
         'media_id': mediaId,
         'metadata': metadata ?? <String, dynamic>{},
       });

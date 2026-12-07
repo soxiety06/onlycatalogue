@@ -26,19 +26,16 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
   int? _myRating;
   bool _submittingRating = false;
   bool _visitRecorded = false;
+  bool _initialRatingLoaded = false;
   bool _launchingExclusive = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _loadInitialVisitorState();
-  }
-
-  Future<void> _loadInitialVisitorState() async {
+  Future<void> _loadInitialVisitorStateOnce(String resolvedModelId) async {
+    if (_initialRatingLoaded) return;
+    _initialRatingLoaded = true;
     try {
       final existingRating = await ref
           .read(visitorEngagementProvider)
-          .fetchMyRating(widget.modelId);
+          .fetchMyRating(resolvedModelId);
       if (mounted && existingRating != null) {
         setState(() => _myRating = existingRating);
       }
@@ -299,6 +296,7 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
 
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
+            _loadInitialVisitorStateOnce(model.id);
             _recordVisitOnce(model.id);
             SeoMetaUpdater.updatePageMeta(
               title:
