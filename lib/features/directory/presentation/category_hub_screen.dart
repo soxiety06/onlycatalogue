@@ -6,7 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/gradient_scaffold.dart';
 import '../../../core/widgets/stacked_card.dart';
-import '../../directory/data/model_repository.dart';
+import '../data/model_repository.dart';
 
 class CategoryHubScreen extends ConsumerWidget {
   final String modelId;
@@ -27,23 +27,24 @@ class CategoryHubScreen extends ConsumerWidget {
       case 'lingerie':
         return 'Lingerie';
       default:
-        return category;
+        if (category.isEmpty) return 'Category';
+        return category[0].toUpperCase() + category.substring(1);
     }
-  }
-
-  Uri? _parseSafeHttpsUrl(String url) {
-    final uri = Uri.tryParse(url.trim());
-    if (uri == null || uri.scheme.toLowerCase() != 'https' || uri.host.isEmpty) {
-      return null;
-    }
-    return uri;
   }
 
   Future<void> _redirectToOnlyFans(
     BuildContext context,
+    WidgetRef ref,
+    String resolvedModelId,
     String onlyfansUrl,
   ) async {
-    final uri = _parseSafeHttpsUrl(onlyfansUrl);
+    ref.read(modelRepositoryProvider).logAnalyticsEvent(
+      eventType: 'onlyfans_click',
+      modelId: resolvedModelId,
+      metadata: {'category': category.toLowerCase()},
+    );
+
+    final uri = ModelRepository.parseSafeHttpsUrl(onlyfansUrl);
     if (uri == null) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -91,15 +92,30 @@ class CategoryHubScreen extends ConsumerWidget {
         ),
         data: (model) {
           if (model == null) {
-            return const Center(
-              child: Text(
-                'Model not found.',
-                style: TextStyle(color: Colors.white),
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Model not found.',
+                    style: TextStyle(color: Colors.white70, fontSize: 16),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.accentRose,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () => context.go('/'),
+                    child: const Text('Back to Directory'),
+                  ),
+                ],
               ),
             );
           }
 
           final safeId = Uri.encodeComponent(model.id);
+          final safeCategory = Uri.encodeComponent(category);
 
           return SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
@@ -201,7 +217,7 @@ class CategoryHubScreen extends ConsumerWidget {
                               label: 'Photos',
                               sublabel: 'Browse Gallery',
                               onTap: () => context.push(
-                                '/model/$safeId/$category/photos',
+                                '/model/$safeId/$safeCategory/photos',
                               ),
                               child: _buildHubCardBg(
                                 Icons.photo_library_outlined,
@@ -214,6 +230,8 @@ class CategoryHubScreen extends ConsumerWidget {
                               badgeText: 'VIP',
                               onTap: () => _redirectToOnlyFans(
                                 context,
+                                ref,
+                                model.id,
                                 model.onlyfansUrl,
                               ),
                               child: _buildHubCardBg(
@@ -225,7 +243,7 @@ class CategoryHubScreen extends ConsumerWidget {
                               label: 'Videos',
                               sublabel: 'Watch Clips',
                               onTap: () => context.push(
-                                '/model/$safeId/$category/videos',
+                                '/model/$safeId/$safeCategory/videos',
                               ),
                               child: _buildHubCardBg(
                                 Icons.play_circle_outline_rounded,

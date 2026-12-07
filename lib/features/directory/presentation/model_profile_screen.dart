@@ -1,11 +1,12 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/gradient_scaffold.dart';
 import '../../../core/widgets/stacked_card.dart';
-import '../../directory/data/model_repository.dart';
+import '../data/model_repository.dart';
 
 class ModelProfileScreen extends ConsumerWidget {
   final String modelId;
@@ -15,7 +16,7 @@ class ModelProfileScreen extends ConsumerWidget {
     required this.modelId,
   });
 
-  static const List<Map<String, Object>> _fixedCategories = [
+  static const _fixedCategories = [
     {'id': 'lifestyle', 'label': 'Lifestyle', 'icon': Icons.wb_sunny_outlined},
     {'id': 'tiktok', 'label': 'Tiktok', 'icon': Icons.music_note_outlined},
     {'id': 'lingerie', 'label': 'Lingerie', 'icon': Icons.favorite_border},
@@ -93,7 +94,29 @@ class ModelProfileScreen extends ConsumerWidget {
           ),
         ),
         data: (model) {
-          if (model == null) return const Center(child: Text('Creator not found'));
+          if (model == null) {
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Creator not found',
+                    style: TextStyle(color: Colors.white70, fontSize: 16),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.accentRose,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () => context.go('/'),
+                    child: const Text('Back to Directory'),
+                  ),
+                ],
+              ),
+            );
+          }
+
           return SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
             child: Center(
@@ -310,7 +333,13 @@ class ModelProfileScreen extends ConsumerWidget {
         ),
       );
     }
-    return Image.network(url, fit: BoxFit.cover);
+    return Image.network(
+      url,
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) => Center(
+        child: Icon(fallbackIcon, size: 52, color: Colors.white24),
+      ),
+    );
   }
 
   Widget _buildCategoryHoverMedia(String hoverUrl, String label) {
@@ -336,6 +365,10 @@ class ModelProfileScreen extends ConsumerWidget {
         ),
       );
     }
-    return Image.network(hoverUrl, fit: BoxFit.cover);
+    return Image.network(
+      hoverUrl,
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+    );
   }
 }

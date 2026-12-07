@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -95,6 +96,7 @@ class AdminRepository {
   static const String _analyticsTable = 'analytics_events';
   static const String _coversBucket = 'model-covers';
   static const String _mediaBucket = 'model-media';
+  static const Duration _timeout = Duration(seconds: 15);
 
   Future<List<ModelEntity>> fetchAllAdminModels() async {
     final client = _client;
@@ -103,7 +105,8 @@ class AdminRepository {
     final response = await client
         .from(_modelsTable)
         .select()
-        .order('created_at', ascending: false);
+        .order('created_at', ascending: false)
+        .timeout(_timeout);
 
     return (response as List<dynamic>)
         .map((row) => ModelEntity.fromJson(row as Map<String, dynamic>))
@@ -119,7 +122,8 @@ class AdminRepository {
         .select()
         .eq('model_id', modelId)
         .order('sort_order', ascending: true)
-        .order('created_at', ascending: false);
+        .order('created_at', ascending: false)
+        .timeout(_timeout);
 
     return (response as List<dynamic>)
         .map((row) => MediaItem.fromJson(row as Map<String, dynamic>))
@@ -133,14 +137,15 @@ class AdminRepository {
     String extension = 'jpg',
   }) async {
     final client = _requireClient;
+    final cleanExt = extension.toLowerCase().replaceAll('.', '');
     final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final storagePath = '$modelId/${slot}_$timestamp.$extension';
+    final storagePath = '$modelId/${slot}_$timestamp.$cleanExt';
 
     await client.storage.from(_coversBucket).uploadBinary(
           storagePath,
           bytes,
           fileOptions: FileOptions(
-            contentType: _mimeFromExt(extension),
+            contentType: _mimeFromExt(cleanExt),
             upsert: true,
           ),
         );
@@ -154,7 +159,9 @@ class AdminRepository {
     required String fileName,
   }) async {
     final client = _requireClient;
-    final ext = fileName.split('.').last.toLowerCase();
+    final dotIdx = fileName.lastIndexOf('.');
+    final ext =
+        dotIdx != -1 ? fileName.substring(dotIdx + 1).toLowerCase() : 'jpg';
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final safeName = fileName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
     final storagePath = '$modelId/${timestamp}_$safeName';
@@ -182,12 +189,21 @@ class AdminRepository {
     bool isFeatured = false,
   }) async {
     final client = _requireClient;
+    final normalizedHandle = handle
+        .trim()
+        .toLowerCase()
+        .replaceAll('@', '')
+        .replaceAll(RegExp(r'[^a-z0-9._-]'), '');
+
     final payload = {
       'display_name': displayName.trim(),
-      'handle': handle.trim().toLowerCase().replaceAll('@', ''),
+      'handle': normalizedHandle,
       'bio': bio.trim(),
       'categories': categories,
-      'exclusive_url': exclusiveUrl?.trim(),
+      'exclusive_url':
+          (exclusiveUrl != null && exclusiveUrl.trim().isNotEmpty)
+              ? exclusiveUrl.trim()
+              : null,
       'cover_front_url': coverFrontUrl,
       'cover_back_url': coverBackUrl,
       'is_featured': isFeatured,
@@ -198,7 +214,8 @@ class AdminRepository {
         .from(_modelsTable)
         .insert(payload)
         .select()
-        .single();
+        .single()
+        .timeout(_timeout);
 
     return ModelEntity.fromJson(inserted);
   }
@@ -216,14 +233,45 @@ class AdminRepository {
         })
         .eq('id', modelId)
         .select()
-        .single();
+        .single()
+        .timeout(_timeout);
 
     return ModelEntity.fromJson(updated);
   }
 
   Future<void> deleteModelProfile(String modelId) async {
     final client = _requireClient;
-    await client.from(_modelsTable).delete().eq('id', modelId);
+
+    final row = await client
+        .from(_modelsTable)
+        .select()
+        .eq('id', modelId)
+        .maybeSingle()
+        .timeout(_timeout);
+
+    final mediaItems = await fetchAdminMediaForModel(modelId);
+    final mediaPaths = <String>{
+      for (final m in mediaItems) ...[
+        ?_extractBucketPath(m.mediaUrl, _mediaBucket),
+        ?_extractBucketPath(m.thumbnailUrl, _mediaBucket),
+      ],
+    }.toList();
+    if (mediaPaths.isNotEmpty) {
+      await client.storage.from(_mediaBucket).remove(mediaPaths);
+    }
+
+    if (row != null) {
+      final model = ModelEntity.fromJson(row);
+      final coverPaths = <String>{
+        ?_extractBucketPath(model.coverFrontUrl, _coversBucket),
+        ?_extractBucketPath(model.coverBackUrl, _coversBucket),
+      }.toList();
+      if (coverPaths.isNotEmpty) {
+        await client.storage.from(_coversBucket).remove(coverPaths);
+      }
+    }
+
+    await client.from(_modelsTable).delete().eq('id', modelId).timeout(_timeout);
   }
 
   Future<MediaItem> addMediaItem({
@@ -251,18 +299,23 @@ class AdminRepository {
           'is_published': true,
         })
         .select()
-        .single();
+        .single()
+        .timeout(_timeout);
 
     return MediaItem.fromJson(inserted);
   }
 
   Future<void> deleteMediaItem(MediaItem item) async {
     final client = _requireClient;
-    await client.from(_mediaTable).delete().eq('id', item.id);
+    await client.from(_mediaTable).delete().eq('id', item.id).timeout(_timeout);
 
-    final storagePath = _extractBucketPath(item.mediaUrl, _mediaBucket);
-    if (storagePath != null) {
-      await client.storage.from(_mediaBucket).remove([storagePath]);
+    final pathsToRemove = <String>{
+      ?_extractBucketPath(item.mediaUrl, _mediaBucket),
+      ?_extractBucketPath(item.thumbnailUrl, _mediaBucket),
+    }.toList();
+
+    if (pathsToRemove.isNotEmpty) {
+      await client.storage.from(_mediaBucket).remove(pathsToRemove);
     }
   }
 
@@ -293,7 +346,8 @@ class AdminRepository {
     final eventsResponse = await client
         .from(_analyticsTable)
         .select('event_type, model_id, created_at')
-        .gte('created_at', since.toIso8601String());
+        .gte('created_at', since.toIso8601String())
+        .timeout(_timeout);
 
     final events = (eventsResponse as List<dynamic>)
         .map((e) => e as Map<String, dynamic>)
@@ -305,8 +359,14 @@ class AdminRepository {
 
     for (final ev in events) {
       final type = ev['event_type'] as String? ?? '';
-      if (type == 'profile_view') profileViews++;
-      if (type == 'outbound_click') outboundClicks++;
+      if (type == 'profile_view' ||
+          type == 'photo_view' ||
+          type == 'video_view') {
+        profileViews++;
+      }
+      if (type == 'outbound_click' || type == 'onlyfans_click') {
+        outboundClicks++;
+      }
 
       final createdAt = ev['created_at'] as String?;
       if (createdAt != null && createdAt.length >= 10) {
@@ -349,6 +409,8 @@ class AdminRepository {
         return 'image/png';
       case 'webp':
         return 'image/webp';
+      case 'gif':
+        return 'image/gif';
       case 'mp4':
         return 'video/mp4';
       case 'mov':
@@ -360,10 +422,20 @@ class AdminRepository {
     }
   }
 
-  String? _extractBucketPath(String publicUrl, String bucketName) {
+  String? _extractBucketPath(String? publicUrl, String bucketName) {
+    if (publicUrl == null || publicUrl.isEmpty) return null;
     final marker = '/object/public/$bucketName/';
     final idx = publicUrl.indexOf(marker);
     if (idx == -1) return null;
-    return publicUrl.substring(idx + marker.length);
+    var rawPath = publicUrl.substring(idx + marker.length);
+    final queryIdx = rawPath.indexOf('?');
+    if (queryIdx != -1) {
+      rawPath = rawPath.substring(0, queryIdx);
+    }
+    try {
+      return Uri.decodeComponent(rawPath);
+    } catch (_) {
+      return rawPath;
+    }
   }
 }

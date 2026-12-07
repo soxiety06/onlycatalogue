@@ -42,9 +42,7 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
   void _logPhotoView(MediaItem photo) {
     if (_lastLoggedPhotoId == photo.id) return;
     _lastLoggedPhotoId = photo.id;
-    ref
-        .read(mediaRepositoryProvider)
-        .logEvent(
+    ref.read(mediaRepositoryProvider).logEvent(
           modelId: widget.modelId,
           mediaId: photo.id,
           category: widget.category,
@@ -53,9 +51,7 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
   }
 
   Future<void> _unlockOnOnlyFans(String onlyfansUrl) async {
-    await ref
-        .read(mediaRepositoryProvider)
-        .logEvent(
+    await ref.read(mediaRepositoryProvider).logEvent(
           modelId: widget.modelId,
           category: widget.category,
           eventType: 'onlyfans_click',
@@ -104,6 +100,7 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
     );
 
     final safeId = Uri.encodeComponent(widget.modelId);
+    final safeCategory = Uri.encodeComponent(widget.category);
 
     return GradientScaffold(
       body: photosAsync.when(
@@ -128,9 +125,11 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
 
           final currentIndex = _selectedIndex.clamp(0, photos.length - 1);
           final activePhoto = photos[currentIndex];
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            _logPhotoView(activePhoto);
-          });
+          if (_lastLoggedPhotoId != activePhoto.id) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _logPhotoView(activePhoto);
+            });
+          }
 
           final modelName =
               modelAsync.value?.name ?? 'Creator ${widget.modelId}';
@@ -192,9 +191,8 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                             ),
                             const SizedBox(width: 14),
                             ElevatedButton.icon(
-                              onPressed: () => context.go(
-                                '/model/$safeId/${widget.category}',
-                              ),
+                              onPressed: () =>
+                                  context.go('/model/$safeId/$safeCategory'),
                               icon: const Icon(
                                 Icons.arrow_back_rounded,
                                 size: 18,
@@ -358,20 +356,19 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
                         // 5. Thumbnail Selector Strip / Grid Below Stage
                         LayoutBuilder(
                           builder: (context, constraints) {
-                            final crossAxisCount = constraints.maxWidth >= 700
-                                ? 4
-                                : 2;
+                            final crossAxisCount =
+                                constraints.maxWidth >= 700 ? 4 : 2;
                             return GridView.builder(
                               shrinkWrap: true,
                               physics: const NeverScrollableScrollPhysics(),
                               itemCount: photos.length,
                               gridDelegate:
                                   SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: crossAxisCount,
-                                    crossAxisSpacing: 18,
-                                    mainAxisSpacing: 18,
-                                    childAspectRatio: 4 / 3,
-                                  ),
+                                crossAxisCount: crossAxisCount,
+                                crossAxisSpacing: 18,
+                                mainAxisSpacing: 18,
+                                childAspectRatio: 4 / 3,
+                              ),
                               itemBuilder: (context, index) {
                                 final item = photos[index];
                                 final isSelected = index == currentIndex;
@@ -436,78 +433,91 @@ class _PhotoGalleryScreenState extends ConsumerState<PhotoGalleryScreen> {
   Widget _buildStagePhoto(MediaItem item, int index) {
     final uri = Uri.tryParse(item.mediaUrl);
     if (item.mediaUrl.isEmpty || uri == null || !uri.hasScheme) {
-      return Container(
-        key: ValueKey(item.id),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              AppTheme.surfaceElevated,
-              AppTheme.accentCyan.withValues(alpha: 0.16),
-            ],
-          ),
-        ),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.photo_camera_back_rounded,
-                size: 56,
-                color: Colors.white30,
-              ),
-              const SizedBox(height: 10),
-              Text(
-                item.title.isNotEmpty ? item.title : 'Photo #${index + 1}',
-                style: const TextStyle(
-                  color: Colors.white70,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 15,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+      return _buildStagePlaceholder(item, index);
     }
 
     return Image.network(
       item.mediaUrl,
       key: ValueKey(item.id),
       fit: BoxFit.contain,
+      errorBuilder: (_, _, _) => _buildStagePlaceholder(item, index),
+    );
+  }
+
+  Widget _buildStagePlaceholder(MediaItem item, int index) {
+    return Container(
+      key: ValueKey('placeholder_${item.id}'),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            AppTheme.surfaceElevated,
+            AppTheme.accentCyan.withValues(alpha: 0.16),
+          ],
+        ),
+      ),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.photo_camera_back_rounded,
+              size: 56,
+              color: Colors.white30,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              item.title.isNotEmpty ? item.title : 'Photo #${index + 1}',
+              style: const TextStyle(
+                color: Colors.white70,
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   Widget _buildThumbnailPhoto(MediaItem item, int index, bool isSelected) {
     final uri = Uri.tryParse(item.thumbnailUrl);
     if (item.thumbnailUrl.isEmpty || uri == null || !uri.hasScheme) {
-      return Container(
-        color: AppTheme.cardFill,
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.image_outlined,
-                size: 28,
-                color: isSelected ? AppTheme.accentRose : Colors.white38,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Photo ${index + 1}',
-                style: TextStyle(
-                  color: isSelected ? Colors.white : Colors.white60,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+      return _buildThumbnailPlaceholder(index, isSelected);
     }
-    return Image.network(item.thumbnailUrl, fit: BoxFit.cover);
+    return Image.network(
+      item.thumbnailUrl,
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) => _buildThumbnailPlaceholder(index, isSelected),
+    );
+  }
+
+  Widget _buildThumbnailPlaceholder(int index, bool isSelected) {
+    return Container(
+      color: AppTheme.cardFill,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.image_outlined,
+              size: 28,
+              color: isSelected ? AppTheme.accentRose : Colors.white38,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Photo ${index + 1}',
+              style: TextStyle(
+                color: isSelected ? Colors.white : Colors.white60,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

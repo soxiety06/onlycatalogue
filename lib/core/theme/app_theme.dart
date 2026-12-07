@@ -22,18 +22,18 @@ class AppTheme {
   );
 
   static List<BoxShadow> get elevatedCardShadow => [
-    BoxShadow(
-      color: Colors.black.withValues(alpha: 0.55),
-      blurRadius: 28,
-      spreadRadius: 2,
-      offset: const Offset(0, 14),
-    ),
-    BoxShadow(
-      color: accentRose.withValues(alpha: 0.22),
-      blurRadius: 34,
-      offset: const Offset(0, 8),
-    ),
-  ];
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.55),
+          blurRadius: 28,
+          spreadRadius: 2,
+          offset: const Offset(0, 14),
+        ),
+        BoxShadow(
+          color: accentRose.withValues(alpha: 0.22),
+          blurRadius: 34,
+          offset: const Offset(0, 8),
+        ),
+      ];
 
   static ThemeData get darkTheme {
     return ThemeData(

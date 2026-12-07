@@ -17,12 +17,12 @@ final modelRepositoryProvider = Provider<ModelRepository>((ref) {
   return ModelRepository(SupabaseConfig.clientOrNull);
 });
 
-final modelsStreamProvider = FutureProvider<List<ModelEntity>>((ref) async {
+final modelsListProvider = FutureProvider<List<ModelEntity>>((ref) async {
   return ref.watch(modelRepositoryProvider).fetchAllModels();
 });
 
-final modelsListProvider = FutureProvider<List<ModelEntity>>((ref) async {
-  return ref.watch(modelRepositoryProvider).fetchAllModels();
+final modelsStreamProvider = FutureProvider<List<ModelEntity>>((ref) async {
+  return ref.watch(modelsListProvider.future);
 });
 
 final spotlightModelsProvider = FutureProvider<List<ModelEntity>>((ref) async {
@@ -142,7 +142,8 @@ class ModelRepository {
     final response = await client
         .from(_table)
         .select()
-        .eq(isUuid ? 'id' : 'handle', trimmed)
+        .eq('is_active', true)
+        .eq(isUuid ? 'id' : 'handle', isUuid ? trimmed : trimmed.toLowerCase())
         .maybeSingle();
 
     if (response == null) return null;

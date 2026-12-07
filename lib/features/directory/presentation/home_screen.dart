@@ -2,12 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/gradient_scaffold.dart';
 import '../../../core/widgets/stacked_card.dart';
 import '../data/model_repository.dart';
 import '../domain/model_entity.dart';
-import '../../../core/router/app_router.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -22,7 +22,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   String _selectedCategory = 'all';
   bool _isNavigating = false;
 
-  final List<Map<String, String>> _categories = const [
+  static const _categories = [
     {'id': 'all', 'label': 'All Creators'},
     {'id': 'lifestyle', 'label': 'Lifestyle'},
     {'id': 'tiktok', 'label': 'Tiktok'},
@@ -51,7 +51,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     try {
       final isVerified = ref.read(ageVerifiedProvider);
       if (isVerified) {
-        if (mounted) context.push('/model/${Uri.encodeComponent(model.id)}');
+        if (mounted) {
+          context.push('/model/${Uri.encodeComponent(model.id)}');
+        }
         return;
       }
 
@@ -183,13 +185,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             orElse: () => models.first,
           );
 
-          final sanitizedSearch = ModelRepository.sanitizeQuery(_searchQuery)
-              .toLowerCase();
+          final sanitizedSearch =
+              ModelRepository.sanitizeQuery(_searchQuery).toLowerCase();
 
           final filteredModels = models.where((m) {
-            final matchesName = m.name.toLowerCase().contains(sanitizedSearch);
-            final matchesCategory =
-                _selectedCategory == 'all' ||
+            final matchesName = m.name.toLowerCase().contains(sanitizedSearch) ||
+                m.handle.toLowerCase().contains(sanitizedSearch);
+            final matchesCategory = _selectedCategory == 'all' ||
                 m.categories.contains(_selectedCategory);
             return matchesName && matchesCategory;
           }).toList();
@@ -463,9 +465,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     // 4. Full-Bleed Staggered Model Grid
                     LayoutBuilder(
                       builder: (context, constraints) {
-                        final crossAxisCount = constraints.maxWidth >= 780
-                            ? 4
-                            : 2;
+                        final crossAxisCount =
+                            constraints.maxWidth >= 780 ? 4 : 2;
                         if (filteredModels.isEmpty) {
                           return const Padding(
                             padding: EdgeInsets.symmetric(vertical: 48),
@@ -487,11 +488,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           itemCount: filteredModels.length,
                           gridDelegate:
                               SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: crossAxisCount,
-                                crossAxisSpacing: 26,
-                                mainAxisSpacing: 28,
-                                childAspectRatio: 0.72,
-                              ),
+                            crossAxisCount: crossAxisCount,
+                            crossAxisSpacing: 26,
+                            mainAxisSpacing: 28,
+                            childAspectRatio: 0.72,
+                          ),
                           itemBuilder: (context, index) {
                             final model = filteredModels[index];
                             return TweenAnimationBuilder<double>(
@@ -563,9 +564,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     required bool centered,
   }) {
     return Column(
-      crossAxisAlignment: centered
-          ? CrossAxisAlignment.center
-          : CrossAxisAlignment.start,
+      crossAxisAlignment:
+          centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         Container(
@@ -616,7 +616,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           runSpacing: 8,
           alignment: centered ? WrapAlignment.center : WrapAlignment.start,
           children: featuredModel.categories.map((cat) {
-            final label = cat[0].toUpperCase() + cat.substring(1);
+            final label = cat.isNotEmpty
+                ? cat[0].toUpperCase() + cat.substring(1)
+                : cat;
             return Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(

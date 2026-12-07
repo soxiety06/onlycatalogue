@@ -61,9 +61,13 @@ class ModelEntity {
 
   factory ModelEntity.fromJson(Map<String, dynamic> json) {
     final rawCategories = json['categories'];
-    final parsedCategories = rawCategories is List
-        ? rawCategories.map((e) => e.toString()).toList()
-        : <String>['lifestyle'];
+    final list = rawCategories is List
+        ? rawCategories
+            .map((e) => e.toString().trim().toLowerCase())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : <String>[];
+    final parsedCategories = list.isNotEmpty ? list : <String>['lifestyle'];
 
     Map<String, String> parseStringMap(dynamic raw) {
       if (raw is Map) {
@@ -112,6 +116,8 @@ class ModelEntity {
       'cover_front_url': coverFrontUrl,
       'cover_back_url': coverBackUrl,
       'social_links': socialLinks,
+      'category_covers': categoryCovers,
+      'category_hovers': categoryHovers,
       'media_count': mediaCount,
       'is_featured': isFeatured,
       'is_active': isActive,

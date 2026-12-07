@@ -21,9 +21,10 @@ class AgeVerifiedNotifier extends Notifier<bool> {
 final ageVerifiedProvider =
     NotifierProvider<AgeVerifiedNotifier, bool>(AgeVerifiedNotifier.new);
 
-class _AuthRefreshNotifier extends ChangeNotifier {
-  _AuthRefreshNotifier(Ref ref) {
+class _RouterRefreshNotifier extends ChangeNotifier {
+  _RouterRefreshNotifier(Ref ref) {
     ref.listen<bool>(adminAuthProvider, (_, _) => notifyListeners());
+    ref.listen<bool>(ageVerifiedProvider, (_, _) => notifyListeners());
   }
 }
 
@@ -56,7 +57,7 @@ CustomTransitionPage<void> _buildSmoothPage({
 }
 
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final refreshNotifier = _AuthRefreshNotifier(ref);
+  final refreshNotifier = _RouterRefreshNotifier(ref);
   ref.onDispose(refreshNotifier.dispose);
 
   return GoRouter(
@@ -83,17 +84,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         if (!isVerified) {
           return '/';
         }
-        final modelId = state.pathParameters['modelId'] ?? '';
-        if (modelId.isEmpty || modelId != Uri.decodeComponent(modelId)) {
+
+        final modelId = state.pathParameters['modelId']?.trim() ?? '';
+        if (modelId.isEmpty) {
           return '/';
         }
+
         final category = state.pathParameters['category'];
-        if (category != null && category.isEmpty) {
+        if (category != null && category.trim().isEmpty) {
           return '/model/${Uri.encodeComponent(modelId)}';
         }
       }
+
       return null;
     },
+    errorBuilder: (context, state) => const HomeScreen(),
     routes: [
       GoRoute(
         path: '/only-admin',

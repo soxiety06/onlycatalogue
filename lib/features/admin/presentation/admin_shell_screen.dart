@@ -3,16 +3,16 @@ import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:web/web.dart' as web;
-
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:web/web.dart' as web;
 
 import '../../../core/widgets/gradient_scaffold.dart';
 import '../../directory/data/model_repository.dart';
 import '../../directory/domain/media_item.dart';
 import '../../directory/domain/model_entity.dart';
 import '../data/admin_repository.dart';
+import 'analytics_tab.dart';
 
 final adminModelsProvider = FutureProvider<List<ModelEntity>>((ref) async {
   return ref.watch(adminRepositoryProvider).fetchAllAdminModels();
@@ -23,8 +23,13 @@ final adminAnalyticsProvider =
   return ref.watch(adminRepositoryProvider).fetchAnalyticsSummary();
 });
 
-class _PickedBrowserFile {
-  const _PickedBrowserFile({
+final adminModelMediaProvider =
+    FutureProvider.family<List<MediaItem>, String>((ref, modelId) async {
+  return ref.watch(adminRepositoryProvider).fetchAdminMediaForModel(modelId);
+});
+
+class _PickedFile {
+  const _PickedFile({
     required this.name,
     required this.bytes,
   });
@@ -39,35 +44,45 @@ class _PickedBrowserFile {
   }
 }
 
-Future<List<_PickedBrowserFile>> _pickBrowserFiles({
+Future<List<_PickedFile>> _pickFiles({
   required String accept,
-  bool multiple = false,
+  bool allowMultiple = false,
 }) async {
   final input = web.HTMLInputElement()
     ..type = 'file'
     ..accept = accept
-    ..multiple = multiple;
+    ..multiple = allowMultiple;
 
-  final completer = Completer<List<_PickedBrowserFile>>();
+  final completer = Completer<List<_PickedFile>>();
+  var changeStarted = false;
 
   input.onChange.listen((_) async {
+    changeStarted = true;
     final fileList = input.files;
     if (fileList == null || fileList.length == 0) {
       if (!completer.isCompleted) completer.complete(const []);
       return;
     }
 
-    final results = <_PickedBrowserFile>[];
+    final results = <_PickedFile>[];
     for (var i = 0; i < fileList.length; i++) {
       final file = fileList.item(i);
       if (file == null) continue;
       final arrayBuffer = await file.arrayBuffer().toDart;
       final bytes = arrayBuffer.toDart.asUint8List();
-      results.add(_PickedBrowserFile(name: file.name, bytes: bytes));
+      results.add(_PickedFile(name: file.name, bytes: bytes));
     }
 
     if (!completer.isCompleted) completer.complete(results);
   });
+
+  web.window.addEventListener('focus', ((web.Event _) {
+    Timer(const Duration(milliseconds: 300), () {
+      if (!changeStarted && !completer.isCompleted) {
+        completer.complete(const []);
+      }
+    });
+  }).toJS);
 
   input.click();
   return completer.future;
@@ -85,12 +100,15 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
   String? _selectedModelId;
   bool _busy = false;
 
-  void _invalidateAll() {
+  void _invalidateAll([String? modelId]) {
     ref.invalidate(adminModelsProvider);
     ref.invalidate(adminAnalyticsProvider);
     ref.invalidate(modelsStreamProvider);
     ref.invalidate(modelsListProvider);
     ref.invalidate(spotlightModelsProvider);
+    if (modelId != null) {
+      ref.invalidate(adminModelMediaProvider(modelId));
+    }
   }
 
   Future<void> _handleSignOut() async {
@@ -111,17 +129,49 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
     );
   }
 
-  Future<void> _openCreateCreatorDialog() async {
-    final nameCtrl = TextEditingController();
-    final handleCtrl = TextEditingController();
-    final bioCtrl = TextEditingController();
-    final exclusiveCtrl = TextEditingController();
-    final categoriesCtrl = TextEditingController(text: 'lifestyle, glamour');
-    bool isFeatured = false;
-    _PickedBrowserFile? frontCover;
-    _PickedBrowserFile? backCover;
+  Future<bool> _confirmDelete(String title, String body) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF141622),
+        title: Text(title, style: const TextStyle(color: Colors.white)),
+        content: Text(body, style: const TextStyle(color: Colors.white70)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
+  }
 
-    final created = await showDialog<bool>(
+  Future<void> _openCreatorDialog({ModelEntity? existing}) async {
+    final isEdit = existing != null;
+    final nameCtrl = TextEditingController(text: existing?.displayName ?? '');
+    final handleCtrl = TextEditingController(text: existing?.handle ?? '');
+    final bioCtrl = TextEditingController(text: existing?.bio ?? '');
+    final exclusiveCtrl =
+        TextEditingController(text: existing?.exclusiveUrl ?? '');
+    final categoriesCtrl = TextEditingController(
+      text: existing != null && existing.categories.isNotEmpty
+          ? existing.categories.join(', ')
+          : 'lifestyle, glamour',
+    );
+    bool isFeatured = existing?.isFeatured ?? false;
+    _PickedFile? frontCover;
+    _PickedFile? backCover;
+
+    final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (dialogCtx) {
@@ -131,7 +181,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
             Future<void> pickCover(bool isFront) async {
-              final files = await _pickBrowserFiles(accept: 'image/*');
+              final files = await _pickFiles(accept: 'image/*');
               if (files.isNotEmpty) {
                 setDialogState(() {
                   if (isFront) {
@@ -164,17 +214,35 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                     .map((e) => e.trim().toLowerCase())
                     .where((e) => e.isNotEmpty)
                     .toList();
+                final finalCats = cats.isEmpty ? ['lifestyle'] : cats;
 
-                final model = await repo.createModelProfile(
-                  displayName: nameCtrl.text,
-                  handle: handleCtrl.text,
-                  bio: bioCtrl.text,
-                  categories: cats.isEmpty ? ['lifestyle'] : cats,
-                  exclusiveUrl: exclusiveCtrl.text.trim().isEmpty
-                      ? null
-                      : exclusiveCtrl.text.trim(),
-                  isFeatured: isFeatured,
-                );
+                late final ModelEntity model;
+                if (isEdit) {
+                  model = await repo.updateModelProfile(existing.id, {
+                    'display_name': nameCtrl.text.trim(),
+                    'handle': handleCtrl.text
+                        .trim()
+                        .toLowerCase()
+                        .replaceAll('@', ''),
+                    'bio': bioCtrl.text.trim(),
+                    'categories': finalCats,
+                    'exclusive_url': exclusiveCtrl.text.trim().isEmpty
+                        ? null
+                        : exclusiveCtrl.text.trim(),
+                    'is_featured': isFeatured,
+                  });
+                } else {
+                  model = await repo.createModelProfile(
+                    displayName: nameCtrl.text,
+                    handle: handleCtrl.text,
+                    bio: bioCtrl.text,
+                    categories: finalCats,
+                    exclusiveUrl: exclusiveCtrl.text.trim().isEmpty
+                        ? null
+                        : exclusiveCtrl.text.trim(),
+                    isFeatured: isFeatured,
+                  );
+                }
 
                 final updates = <String, dynamic>{};
                 if (frontCover != null) {
@@ -215,9 +283,9 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                 borderRadius: BorderRadius.circular(18),
                 side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
               ),
-              title: const Text(
-                'Add New Creator',
-                style: TextStyle(
+              title: Text(
+                isEdit ? 'Edit Creator' : 'Add New Creator',
+                style: const TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.w700,
                 ),
@@ -267,9 +335,12 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                               onPressed: saving ? null : () => pickCover(true),
                               icon: const Icon(Icons.image_outlined, size: 18),
                               label: Text(
-                                frontCover == null
-                                    ? 'Front Cover'
-                                    : frontCover!.name,
+                                frontCover != null
+                                    ? frontCover!.name
+                                    : (isEdit &&
+                                            existing.coverFrontUrl.isNotEmpty)
+                                        ? 'Replace Front Cover'
+                                        : 'Front Cover',
                                 overflow: TextOverflow.ellipsis,
                               ),
                               style: OutlinedButton.styleFrom(
@@ -286,9 +357,12 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                               onPressed: saving ? null : () => pickCover(false),
                               icon: const Icon(Icons.flip_outlined, size: 18),
                               label: Text(
-                                backCover == null
-                                    ? 'Hover Back Cover'
-                                    : backCover!.name,
+                                backCover != null
+                                    ? backCover!.name
+                                    : (isEdit &&
+                                            existing.coverBackUrl.isNotEmpty)
+                                        ? 'Replace Back Cover'
+                                        : 'Hover Back Cover',
                                 overflow: TextOverflow.ellipsis,
                               ),
                               style: OutlinedButton.styleFrom(
@@ -340,7 +414,11 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                     backgroundColor: const Color(0xFFFF4D6D),
                     foregroundColor: Colors.white,
                   ),
-                  child: Text(saving ? 'Saving...' : 'Create Creator'),
+                  child: Text(
+                    saving
+                        ? 'Saving...'
+                        : (isEdit ? 'Save Changes' : 'Create Creator'),
+                  ),
                 ),
               ],
             );
@@ -349,16 +427,26 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
       },
     );
 
-    if (created == true) {
-      _invalidateAll();
-      _showSnack('Creator profile created successfully.');
+    nameCtrl.dispose();
+    handleCtrl.dispose();
+    bioCtrl.dispose();
+    exclusiveCtrl.dispose();
+    categoriesCtrl.dispose();
+
+    if (saved == true) {
+      _invalidateAll(existing?.id);
+      _showSnack(
+        isEdit
+            ? 'Creator profile updated successfully.'
+            : 'Creator profile created successfully.',
+      );
     }
   }
 
   Future<void> _uploadMediaForModel(ModelEntity model) async {
-    final files = await _pickBrowserFiles(
+    final files = await _pickFiles(
       accept: 'image/*,video/*',
-      multiple: true,
+      allowMultiple: true,
     );
     if (files.isEmpty) return;
 
@@ -389,7 +477,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
         uploadedCount++;
       }
 
-      _invalidateAll();
+      _invalidateAll(model.id);
       _showSnack(
         'Uploaded $uploadedCount media item(s) for ${model.displayName}.',
       );
@@ -465,7 +553,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                       runSpacing: 10,
                       children: [
                         ElevatedButton.icon(
-                          onPressed: _openCreateCreatorDialog,
+                          onPressed: () => _openCreatorDialog(),
                           icon: const Icon(
                             Icons.person_add_alt_1_rounded,
                             size: 18,
@@ -581,7 +669,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                       onTap: () => setState(() => _tabIndex = 1),
                     ),
                     _TabChip(
-                      label: 'Top Performing',
+                      label: 'Analytics',
                       selected: _tabIndex == 2,
                       onTap: () => setState(() => _tabIndex = 2),
                     ),
@@ -601,7 +689,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                 else if (_tabIndex == 1)
                   _buildMediaVaultTab(modelsAsync)
                 else
-                  _buildAnalyticsTab(analyticsAsync),
+                  const AnalyticsTab(),
               ],
             ),
           ),
@@ -652,7 +740,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                 ),
                 const SizedBox(height: 18),
                 ElevatedButton.icon(
-                  onPressed: _openCreateCreatorDialog,
+                  onPressed: () => _openCreatorDialog(),
                   icon: const Icon(Icons.add_rounded),
                   label: const Text('Create First Creator'),
                   style: ElevatedButton.styleFrom(
@@ -694,6 +782,10 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                               ? Image.network(
                                   model.coverFrontUrl,
                                   fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => const Icon(
+                                    Icons.person_rounded,
+                                    color: Colors.white38,
+                                  ),
                                 )
                               : const Icon(
                                   Icons.person_rounded,
@@ -758,17 +850,29 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                         ),
                       ),
                       IconButton(
+                        tooltip: 'Edit Profile',
+                        onPressed: () => _openCreatorDialog(existing: model),
+                        icon: const Icon(
+                          Icons.edit_outlined,
+                          color: Colors.white70,
+                        ),
+                      ),
+                      IconButton(
                         tooltip: model.isFeatured
                             ? 'Remove Spotlight'
                             : 'Mark Spotlight',
                         onPressed: () async {
-                          await ref
-                              .read(adminRepositoryProvider)
-                              .updateModelProfile(
-                                model.id,
-                                {'is_featured': !model.isFeatured},
-                              );
-                          _invalidateAll();
+                          try {
+                            await ref
+                                .read(adminRepositoryProvider)
+                                .updateModelProfile(
+                                  model.id,
+                                  {'is_featured': !model.isFeatured},
+                                );
+                            _invalidateAll();
+                          } catch (e) {
+                            _showSnack('Update failed: $e', isError: true);
+                          }
                         },
                         icon: Icon(
                           model.isFeatured
@@ -784,13 +888,17 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                             ? 'Hide from Directory'
                             : 'Publish to Directory',
                         onPressed: () async {
-                          await ref
-                              .read(adminRepositoryProvider)
-                              .updateModelProfile(
-                                model.id,
-                                {'is_active': !model.isActive},
-                              );
-                          _invalidateAll();
+                          try {
+                            await ref
+                                .read(adminRepositoryProvider)
+                                .updateModelProfile(
+                                  model.id,
+                                  {'is_active': !model.isActive},
+                                );
+                            _invalidateAll();
+                          } catch (e) {
+                            _showSnack('Update failed: $e', isError: true);
+                          }
                         },
                         icon: Icon(
                           model.isActive
@@ -802,11 +910,20 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                       IconButton(
                         tooltip: 'Delete Creator',
                         onPressed: () async {
-                          await ref
-                              .read(adminRepositoryProvider)
-                              .deleteModelProfile(model.id);
-                          _invalidateAll();
-                          _showSnack('Deleted ${model.displayName}.');
+                          final ok = await _confirmDelete(
+                            'Delete ${model.displayName}?',
+                            'This will permanently remove the profile, covers, and all uploaded media.',
+                          );
+                          if (!ok) return;
+                          try {
+                            await ref
+                                .read(adminRepositoryProvider)
+                                .deleteModelProfile(model.id);
+                            _invalidateAll(model.id);
+                            _showSnack('Deleted ${model.displayName}.');
+                          } catch (e) {
+                            _showSnack('Delete failed: $e', isError: true);
+                          }
                         },
                         icon: const Icon(
                           Icons.delete_outline_rounded,
@@ -841,6 +958,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
             ? _selectedModelId!
             : models.first.id;
         final activeModel = models.firstWhere((m) => m.id == activeId);
+        final mediaAsync = ref.watch(adminModelMediaProvider(activeId));
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -876,18 +994,16 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
               ],
             ),
             const SizedBox(height: 16),
-            FutureBuilder<List<MediaItem>>(
-              future: ref
-                  .read(adminRepositoryProvider)
-                  .fetchAdminMediaForModel(activeId),
-              builder: (context, snap) {
-                if (snap.connectionState == ConnectionState.waiting) {
-                  return const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                }
-                final items = snap.data ?? const [];
+            mediaAsync.when(
+              loading: () => const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+              error: (err, _) => _ErrorBanner(
+                message: 'Failed to load media: $err',
+                onRetry: () => ref.invalidate(adminModelMediaProvider(activeId)),
+              ),
+              data: (items) {
                 if (items.isEmpty) {
                   return const Padding(
                     padding: EdgeInsets.symmetric(vertical: 24),
@@ -924,6 +1040,12 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                                   ? Image.network(
                                       item.mediaUrl,
                                       fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) => const Center(
+                                        child: Icon(
+                                          Icons.broken_image_outlined,
+                                          color: Colors.white38,
+                                        ),
+                                      ),
                                     )
                                   : Container(
                                       color: Colors.black45,
@@ -945,11 +1067,14 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  '${item.mediaType.name.toUpperCase()} • ${item.category}',
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 11,
+                                Expanded(
+                                  child: Text(
+                                    '${item.mediaType.name.toUpperCase()} • ${item.category}',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 11,
+                                    ),
                                   ),
                                 ),
                                 IconButton(
@@ -961,11 +1086,22 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                                     color: Color(0xFFFCA5A5),
                                   ),
                                   onPressed: () async {
-                                    await ref
-                                        .read(adminRepositoryProvider)
-                                        .deleteMediaItem(item);
-                                    _invalidateAll();
-                                    setState(() {});
+                                    final ok = await _confirmDelete(
+                                      'Delete Media Item?',
+                                      'This media file will be permanently removed from storage.',
+                                    );
+                                    if (!ok) return;
+                                    try {
+                                      await ref
+                                          .read(adminRepositoryProvider)
+                                          .deleteMediaItem(item);
+                                      _invalidateAll(activeId);
+                                    } catch (e) {
+                                      _showSnack(
+                                        'Delete failed: $e',
+                                        isError: true,
+                                      );
+                                    }
                                   },
                                 ),
                               ],
@@ -979,53 +1115,6 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
               },
             ),
           ],
-        );
-      },
-    );
-  }
-
-  Widget _buildAnalyticsTab(AsyncValue<AdminAnalyticsSummary> analyticsAsync) {
-    return analyticsAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => _ErrorBanner(message: '$e', onRetry: _invalidateAll),
-      data: (summary) {
-        if (summary.topModels.isEmpty) {
-          return const Text(
-            'No creator telemetry recorded yet.',
-            style: TextStyle(color: Colors.white60),
-          );
-        }
-        return Column(
-          children: summary.topModels.map((row) {
-            return ListTile(
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 4,
-              ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              tileColor: Colors.white.withValues(alpha: 0.05),
-              title: Text(
-                '${row['display_name']} (@${row['handle']})',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              subtitle: Text(
-                '${row['media_count']} published media items',
-                style: const TextStyle(color: Colors.white60),
-              ),
-              trailing: Text(
-                '${row['events']} events (7d)',
-                style: const TextStyle(
-                  color: Color(0xFF00AEEF),
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            );
-          }).toList(),
         );
       },
     );

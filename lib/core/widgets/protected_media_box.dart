@@ -4,7 +4,11 @@ class ProtectedMediaBox extends StatelessWidget {
   final Widget child;
   final String? watermarkText;
 
-  const ProtectedMediaBox({super.key, required this.child, this.watermarkText});
+  const ProtectedMediaBox({
+    super.key,
+    required this.child,
+    this.watermarkText,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -18,13 +22,6 @@ class ProtectedMediaBox extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             child,
-            // Transparent shield absorbing direct browser image-drag attempts
-            Positioned.fill(
-              child: AbsorbPointer(
-                absorbing: false,
-                child: Container(color: Colors.transparent),
-              ),
-            ),
             if (watermarkText != null && watermarkText!.isNotEmpty)
               Positioned(
                 bottom: 12,

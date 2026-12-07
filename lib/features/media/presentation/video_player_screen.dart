@@ -30,6 +30,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
   VideoPlayerController? _videoController;
   ChewieController? _chewieController;
   String? _loadedVideoId;
+  int _loadToken = 0;
   bool _isInitializing = false;
   bool _isMuted = true;
   String? _playerError;
@@ -41,6 +42,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
   @override
   void dispose() {
+    _loadToken++;
     _disposeControllers();
     super.dispose();
   }
@@ -55,6 +57,8 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
   Future<void> _initializeVideo(MediaItem item) async {
     if (_loadedVideoId == item.id && _chewieController != null) return;
 
+    final currentToken = ++_loadToken;
+
     setState(() {
       _isInitializing = true;
       _playerError = null;
@@ -65,7 +69,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
     final uri = Uri.tryParse(item.mediaUrl);
     if (item.mediaUrl.isEmpty || uri == null || !uri.hasScheme) {
-      if (mounted) {
+      if (mounted && currentToken == _loadToken) {
         setState(() {
           _isInitializing = false;
           _playerError = 'Video stream URL is not configured yet.';
@@ -74,9 +78,15 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
       return;
     }
 
+    VideoPlayerController? videoCtrl;
     try {
-      final videoCtrl = VideoPlayerController.networkUrl(uri);
+      videoCtrl = VideoPlayerController.networkUrl(uri);
       await videoCtrl.initialize();
+
+      if (!mounted || currentToken != _loadToken) {
+        await videoCtrl.dispose();
+        return;
+      }
 
       // Tube-site style muted autoplay so browsers & mobile OS allow instant playback
       await videoCtrl.setVolume(_isMuted ? 0.0 : 1.0);
@@ -114,9 +124,9 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
         },
       );
 
-      if (!mounted) {
+      if (!mounted || currentToken != _loadToken) {
         chewieCtrl.dispose();
-        videoCtrl.dispose();
+        await videoCtrl.dispose();
         return;
       }
 
@@ -127,16 +137,15 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
       });
 
       // Log telemetry event non-blockingly
-      ref
-          .read(mediaRepositoryProvider)
-          .logEvent(
+      ref.read(mediaRepositoryProvider).logEvent(
             modelId: widget.modelId,
             mediaId: item.id,
             category: widget.category,
             eventType: 'video_view',
           );
     } catch (_) {
-      if (mounted) {
+      await videoCtrl?.dispose();
+      if (mounted && currentToken == _loadToken) {
         setState(() {
           _isInitializing = false;
           _playerError =
@@ -163,9 +172,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
   }
 
   Future<void> _unlockOnOnlyFans(String onlyfansUrl) async {
-    await ref
-        .read(mediaRepositoryProvider)
-        .logEvent(
+    await ref.read(mediaRepositoryProvider).logEvent(
           modelId: widget.modelId,
           category: widget.category,
           eventType: 'onlyfans_click',
@@ -214,6 +221,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
     );
 
     final safeId = Uri.encodeComponent(widget.modelId);
+    final safeCategory = Uri.encodeComponent(widget.category);
 
     return GradientScaffold(
       body: videosAsync.when(
@@ -241,13 +249,14 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
           if (_loadedVideoId != activeVideo.id && !_isInitializing) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) _initializeVideo(activeVideo);
+              if (mounted && _loadedVideoId != activeVideo.id) {
+                _initializeVideo(activeVideo);
+              }
             });
           }
 
           // Determine orientation responsively (9:16 portrait vs 16:9 landscape)
-          final effectiveRatio =
-              (_videoController != null &&
+          final effectiveRatio = (_videoController != null &&
                   _videoController!.value.isInitialized &&
                   _videoController!.value.aspectRatio > 0)
               ? _videoController!.value.aspectRatio
@@ -303,7 +312,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                         const SizedBox(width: 14),
                         ElevatedButton.icon(
                           onPressed: () =>
-                              context.go('/model/$safeId/${widget.category}'),
+                              context.go('/model/$safeId/$safeCategory'),
                           icon: const Icon(Icons.arrow_back_rounded, size: 18),
                           label: Text(
                             '$modelName • $_categoryTitle',
@@ -422,7 +431,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                                               ),
                                               const SizedBox(width: 5),
                                               Text(
-                                                _isMuted ? 'Unmute' : 'Muted',
+                                                _isMuted ? 'Unmute' : 'Mute',
                                                 style: const TextStyle(
                                                   color: Colors.white,
                                                   fontSize: 11,
@@ -479,20 +488,19 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                     // 5. Related Video Thumbnails Strip / Grid Below Stage
                     LayoutBuilder(
                       builder: (context, constraints) {
-                        final crossAxisCount = constraints.maxWidth >= 700
-                            ? 4
-                            : 2;
+                        final crossAxisCount =
+                            constraints.maxWidth >= 700 ? 4 : 2;
                         return GridView.builder(
                           shrinkWrap: true,
                           physics: const NeverScrollableScrollPhysics(),
                           itemCount: videos.length,
                           gridDelegate:
                               SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: crossAxisCount,
-                                crossAxisSpacing: 18,
-                                mainAxisSpacing: 18,
-                                childAspectRatio: 3 / 4,
-                              ),
+                            crossAxisCount: crossAxisCount,
+                            crossAxisSpacing: 18,
+                            mainAxisSpacing: 18,
+                            childAspectRatio: 3 / 4,
+                          ),
                           itemBuilder: (context, index) {
                             final item = videos[index];
                             final isSelected = index == currentIndex;
@@ -558,7 +566,20 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
       fit: StackFit.expand,
       children: [
         if (item.thumbnailUrl.isNotEmpty && uri != null && uri.hasScheme)
-          Image.network(item.thumbnailUrl, fit: BoxFit.cover)
+          Image.network(
+            item.thumbnailUrl,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => Container(
+              color: AppTheme.cardFill,
+              child: Center(
+                child: Icon(
+                  Icons.movie_filter_outlined,
+                  size: 36,
+                  color: isSelected ? AppTheme.accentRose : Colors.white24,
+                ),
+              ),
+            ),
+          )
         else
           Container(
             color: AppTheme.cardFill,
