@@ -1,5 +1,10 @@
+import 'dart:math';
+
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../../../core/config/supabase_config.dart';
 import '../domain/model_entity.dart';
 
@@ -48,6 +53,9 @@ class ModelRepository {
   static const String _analyticsTable = 'analytics_events';
   static const Duration _requestTimeout = Duration(seconds: 12);
 
+  static final String _sessionToken =
+      '${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}-${Random().nextInt(999999).toRadixString(36)}';
+
   // Excludes exclusive_url from public queries so crawlers cannot scrape links
   static const String _publicColumns =
       'id, display_name, handle, bio, categories, blocked_countries, '
@@ -84,6 +92,16 @@ class ModelRepository {
       return null;
     }
     return uri;
+  }
+
+  static String detectDeviceType() {
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.iOS:
+      case TargetPlatform.android:
+        return 'Mobile';
+      default:
+        return 'Desktop';
+    }
   }
 
   Future<List<ModelEntity>> fetchAllModels({
@@ -187,12 +205,18 @@ class ModelRepository {
     final resolvedModelId =
         modelId == null ? null : await resolveModelUuid(modelId);
 
+    final enrichedMetadata = <String, dynamic>{
+      'device': detectDeviceType(),
+      'session_id': _sessionToken,
+      ...?metadata,
+    };
+
     try {
       await client.from(_analyticsTable).insert({
         'event_type': eventType,
         'model_id': resolvedModelId,
         'media_id': mediaId,
-        'metadata': metadata ?? <String, dynamic>{},
+        'metadata': enrichedMetadata,
       });
     } catch (_) {}
   }

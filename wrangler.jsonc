@@ -7,11 +7,12 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": [
-      "/sitemap.xml"
+      "/sitemap.xml",
+      "/creator/*"
     ]
   },
   "vars": {
     "SUPABASE_URL": "https://trecemrjkjdiewnjmyzt.supabase.co",
-    "SUPABASE_ANON_KEY": "YOUR_SUPABASE_ANON_KEY"
+    "SUPABASE_ANON_KEY": "sb_publishable_gNa-d2iPP5vty2og8n9iJA_--12s_kw"
   }
 }

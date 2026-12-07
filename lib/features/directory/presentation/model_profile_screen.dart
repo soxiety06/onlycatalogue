@@ -48,10 +48,17 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
     } catch (_) {}
   }
 
-  void _recordVisitOnce(String resolvedModelId) {
+  void _recordVisitOnce(String resolvedModelId, String visitorCountry) {
     if (_visitRecorded) return;
     _visitRecorded = true;
     ref.read(visitorEngagementProvider).recordProfileVisit(resolvedModelId);
+    ref.read(modelRepositoryProvider).logAnalyticsEvent(
+      eventType: 'profile_view',
+      modelId: resolvedModelId,
+      metadata: {
+        if (visitorCountry.isNotEmpty) 'country': visitorCountry,
+      },
+    );
   }
 
   Future<void> _submitRating(String resolvedModelId, int stars) async {
@@ -89,7 +96,13 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
     }
   }
 
-  Future<void> _openExternalLink(BuildContext context, String rawUrl) async {
+  Future<void> _openExternalLink(
+    BuildContext context, {
+    required String resolvedModelId,
+    required String linkLabel,
+    required String rawUrl,
+    required String visitorCountry,
+  }) async {
     final uri = ModelRepository.parseSafeHttpsUrl(rawUrl);
     if (uri == null) {
       if (context.mounted) {
@@ -99,6 +112,16 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
       }
       return;
     }
+
+    ref.read(modelRepositoryProvider).logAnalyticsEvent(
+      eventType: 'social_click',
+      modelId: resolvedModelId,
+      metadata: {
+        'link_label': linkLabel,
+        'url': rawUrl,
+        if (visitorCountry.isNotEmpty) 'country': visitorCountry,
+      },
+    );
 
     try {
       final launched = await launchUrl(
@@ -132,7 +155,11 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
       ref.read(modelRepositoryProvider).logAnalyticsEvent(
         eventType: 'exclusive_click',
         modelId: resolvedModelId,
-        metadata: {'source': 'profile_card'},
+        metadata: {
+          'source': 'profile_card',
+          'link_label': 'Exclusive VIP',
+          if (visitorCountry.isNotEmpty) 'country': visitorCountry,
+        },
       );
 
       String? resolvedUrl;
@@ -331,7 +358,7 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
             _loadInitialVisitorStateOnce(model.id);
-            _recordVisitOnce(model.id);
+            _recordVisitOnce(model.id, visitorCountry);
             SeoMetaUpdater.updatePageMeta(
               title:
                   '${model.name} (@${model.handle}) — Photos, Videos & VIP Profile | Only Catalogue',
@@ -607,8 +634,13 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
                               children: model.socialLinks.entries.map((entry) {
                                 return InkWell(
                                   borderRadius: BorderRadius.circular(18),
-                                  onTap: () =>
-                                      _openExternalLink(context, entry.value),
+                                  onTap: () => _openExternalLink(
+                                    context,
+                                    resolvedModelId: model.id,
+                                    linkLabel: entry.key,
+                                    rawUrl: entry.value,
+                                    visitorCountry: visitorCountry,
+                                  ),
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 10,
