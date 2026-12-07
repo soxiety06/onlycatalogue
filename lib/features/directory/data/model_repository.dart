@@ -46,6 +46,7 @@ class ModelRepository {
 
   static const String _table = 'models';
   static const String _analyticsTable = 'analytics_events';
+  static const Duration _requestTimeout = Duration(seconds: 12);
 
   // Excludes exclusive_url from public queries so crawlers cannot scrape links
   static const String _publicColumns =
@@ -89,7 +90,11 @@ class ModelRepository {
     String? searchQuery,
   }) async {
     final client = _client;
-    if (client == null) return const [];
+    if (client == null) {
+      throw const RepositoryException(
+        'Backend configuration missing. Rebuild with --dart-define-from-file=env.local.json.',
+      );
+    }
 
     var query = client.from(_table).select(_publicColumns).eq('is_active', true);
 
@@ -104,7 +109,8 @@ class ModelRepository {
 
     final response = await query
         .order('is_featured', ascending: false)
-        .order('created_at', ascending: false);
+        .order('created_at', ascending: false)
+        .timeout(_requestTimeout);
 
     return (response as List<dynamic>)
         .map((row) => ModelEntity.fromJson(row as Map<String, dynamic>))
@@ -121,7 +127,8 @@ class ModelRepository {
         .eq('is_active', true)
         .eq('is_featured', true)
         .order('updated_at', ascending: false)
-        .limit(limit);
+        .limit(limit)
+        .timeout(_requestTimeout);
 
     return (response as List<dynamic>)
         .map((row) => ModelEntity.fromJson(row as Map<String, dynamic>))
@@ -130,7 +137,11 @@ class ModelRepository {
 
   Future<ModelEntity?> fetchModelByIdOrSlug(String idOrSlug) async {
     final client = _client;
-    if (client == null) return null;
+    if (client == null) {
+      throw const RepositoryException(
+        'Backend configuration missing. Rebuild with --dart-define-from-file=env.local.json.',
+      );
+    }
 
     final trimmed = idOrSlug.trim();
     if (trimmed.isEmpty) return null;
@@ -139,14 +150,17 @@ class ModelRepository {
         client.from(_table).select(_publicColumns).eq('is_active', true);
 
     if (isUuid(trimmed)) {
-      final response = await baseQuery.eq('id', trimmed).maybeSingle();
+      final response =
+          await baseQuery.eq('id', trimmed).maybeSingle().timeout(_requestTimeout);
       return response == null ? null : ModelEntity.fromJson(response);
     }
 
     final cleanHandle =
         trimmed.startsWith('@') ? trimmed.substring(1) : trimmed;
-    final response =
-        await baseQuery.ilike('handle', cleanHandle).maybeSingle();
+    final response = await baseQuery
+        .ilike('handle', cleanHandle)
+        .maybeSingle()
+        .timeout(_requestTimeout);
 
     return response == null ? null : ModelEntity.fromJson(response);
   }

@@ -1,12 +1,17 @@
+import 'dart:async';
+import 'dart:math';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/seo_meta_updater.dart';
 import '../../../core/widgets/gradient_scaffold.dart';
 import '../../../core/widgets/stacked_card.dart';
+import '../../media/data/media_repository.dart';
 import '../data/geo_and_rating_service.dart';
 import '../data/model_repository.dart';
 
@@ -28,6 +33,7 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
   bool _visitRecorded = false;
   bool _initialRatingLoaded = false;
   bool _launchingExclusive = false;
+  bool _bioExpanded = false;
 
   Future<void> _loadInitialVisitorStateOnce(String resolvedModelId) async {
     if (_initialRatingLoaded) return;
@@ -177,6 +183,13 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
     }
   }
 
+  String _compactBio(String raw) {
+    return raw
+        .replaceAll(RegExp(r'\s*\n+\s*'), ' ')
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .trim();
+  }
+
   @override
   Widget build(BuildContext context) {
     final modelAsync = ref.watch(modelByIdProvider(widget.modelId));
@@ -189,11 +202,11 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
         ),
         error: (err, _) => Center(
           child: Container(
-            padding: const EdgeInsets.all(24),
-            margin: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(20),
+            margin: const EdgeInsets.all(20),
             decoration: BoxDecoration(
               color: AppTheme.surfaceElevated,
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
             ),
             child: Column(
@@ -206,7 +219,7 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
                     color: Colors.white,
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.accentRose,
@@ -227,9 +240,9 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
                 children: [
                   const Text(
                     'Creator not found',
-                    style: TextStyle(color: Colors.white70, fontSize: 16),
+                    style: TextStyle(color: Colors.white70, fontSize: 15),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppTheme.accentRose,
@@ -243,16 +256,15 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
             );
           }
 
-          // Enforce per-creator geo-blocking on direct profile URLs
           if (visitorCountry.isNotEmpty &&
               model.blockedCountries.contains(visitorCountry)) {
             return Center(
               child: Container(
-                padding: const EdgeInsets.all(28),
-                margin: const EdgeInsets.all(24),
+                padding: const EdgeInsets.all(24),
+                margin: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
                   color: AppTheme.surfaceElevated,
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(18),
                   border: Border.all(
                     color: Colors.white.withValues(alpha: 0.12),
                   ),
@@ -262,20 +274,20 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
                   children: [
                     const Icon(
                       Icons.public_off_rounded,
-                      size: 52,
+                      size: 46,
                       color: Colors.white38,
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 10),
                     const Text(
                       'This creator profile is not available in your region.',
                       style: TextStyle(
                         color: Colors.white,
-                        fontSize: 16,
+                        fontSize: 15,
                         fontWeight: FontWeight.w700,
                       ),
                       textAlign: TextAlign.center,
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 14),
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppTheme.accentRose,
@@ -293,6 +305,28 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
           final slugOrId =
               model.handle.isNotEmpty ? model.handle : model.id;
           final safeSlug = Uri.encodeComponent(slugOrId);
+          final cleanedBio = _compactBio(model.bio);
+          final isLongBio = cleanedBio.length > 90;
+
+          final photosAsync = ref.watch(
+            mediaListProvider(
+              (modelId: model.id, category: 'all', mediaType: MediaType.photo),
+            ),
+          );
+          final videosAsync = ref.watch(
+            mediaListProvider(
+              (modelId: model.id, category: 'all', mediaType: MediaType.video),
+            ),
+          );
+
+          final photoItems = photosAsync.value ?? const <MediaItem>[];
+          final videoItems = videosAsync.value ?? const <MediaItem>[];
+
+          final distinctPhotos = photoItems
+              .where((item) => item.thumbnailUrl != model.coverImageUrl)
+              .toList();
+          final effectivePhotos =
+              distinctPhotos.isNotEmpty ? distinctPhotos : photoItems;
 
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
@@ -300,10 +334,10 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
             _recordVisitOnce(model.id);
             SeoMetaUpdater.updatePageMeta(
               title:
-                  '${model.name} (@${model.handle}) — Photos, Videos & VIP Profile | OnlyCatalogue',
-              description: model.bio.isNotEmpty
-                  ? model.bio
-                  : 'Browse ${model.name} (@${model.handle}) curated photo galleries, video previews, ratings, and exclusive VIP access on OnlyCatalogue.',
+                  '${model.name} (@${model.handle}) — Photos, Videos & VIP Profile | Only Catalogue',
+              description: cleanedBio.isNotEmpty
+                  ? cleanedBio
+                  : 'Browse ${model.name} (@${model.handle}) curated photo galleries, video previews, ratings, and exclusive VIP access on Only Catalogue.',
               canonicalPath: '/creator/$safeSlug',
               imageUrl: model.coverFrontUrl,
               jsonLd: {
@@ -313,7 +347,7 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
                   '@type': 'Person',
                   'name': model.name,
                   'alternateName': '@${model.handle}',
-                  'description': model.bio,
+                  'description': cleanedBio,
                   'image': model.coverFrontUrl,
                   if (model.ratingCount > 0)
                     'aggregateRating': {
@@ -329,15 +363,16 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
           });
 
           return SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1060),
+                constraints: const BoxConstraints(maxWidth: 1040),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // 1. Top Navigation: Large Transparent Logo + Directory Button
+                    // 1. Compact Top Navigation Bar
                     Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         MouseRegion(
                           cursor: SystemMouseCursors.click,
@@ -345,10 +380,10 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
                             behavior: HitTestBehavior.opaque,
                             onTap: () => context.go('/'),
                             child: SizedBox(
-                              width: 240,
-                              height: 86,
+                              width: 170,
+                              height: 44,
                               child: Transform.scale(
-                                scale: 1.35,
+                                scale: 1.2,
                                 alignment: Alignment.centerLeft,
                                 child: Image.asset(
                                   'assets/images/only_catalogue_logo_2.png',
@@ -357,10 +392,10 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
                                   errorBuilder: (_, _, _) => const Align(
                                     alignment: Alignment.centerLeft,
                                     child: Text(
-                                      'OnlyCatalogue',
+                                      'Only Catalogue',
                                       style: TextStyle(
                                         fontWeight: FontWeight.w900,
-                                        fontSize: 22,
+                                        fontSize: 19,
                                         color: Colors.white,
                                       ),
                                     ),
@@ -370,25 +405,28 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 16),
                         ElevatedButton.icon(
                           onPressed: () => context.go('/'),
-                          icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                          icon: const Icon(Icons.arrow_back_rounded, size: 15),
                           label: const Text(
                             'Directory',
-                            style: TextStyle(fontWeight: FontWeight.w700),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12.5,
+                            ),
                           ),
                           style: ElevatedButton.styleFrom(
                             foregroundColor: Colors.white,
                             backgroundColor: AppTheme.surfaceElevated,
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 18,
-                              vertical: 14,
+                              horizontal: 13,
+                              vertical: 8,
                             ),
+                            minimumSize: const Size(0, 34),
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
+                              borderRadius: BorderRadius.circular(20),
                               side: BorderSide(
-                                color: Colors.white.withValues(alpha: 0.12),
+                                color: Colors.white.withValues(alpha: 0.14),
                               ),
                             ),
                           ),
@@ -396,125 +434,215 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
                       ],
                     ),
 
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 10),
 
-                    // 2. Dark Editorial Profile Header Card + Visitor Star Rating
+                    // 2. Social-Media Profile Header (Centered Rounded Cropped Avatar + Compact Bio)
                     Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 24,
-                      ),
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
                           colors: [
                             AppTheme.surfaceElevated,
-                            AppTheme.accentRose.withValues(alpha: 0.12),
+                            AppTheme.accentRose.withValues(alpha: 0.09),
                           ],
                         ),
-                        borderRadius: BorderRadius.circular(22),
+                        borderRadius: BorderRadius.circular(20),
                         border: Border.all(
                           color: Colors.white.withValues(alpha: 0.10),
                         ),
                       ),
                       child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            model.name,
-                            style: const TextStyle(
-                              fontSize: 28,
-                              fontWeight: FontWeight.w900,
-                              color: Colors.white,
-                              letterSpacing: -0.4,
+                          // Chosen Featured Photo Cropped in Circular Avatar Ring
+                          Container(
+                            padding: const EdgeInsets.all(2.5),
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [
+                                  AppTheme.accentRose,
+                                  AppTheme.accentCyan,
+                                ],
+                              ),
                             ),
-                            textAlign: TextAlign.center,
+                            child: ClipOval(
+                              child: SizedBox(
+                                width: 72,
+                                height: 72,
+                                child: model.coverImageUrl.isNotEmpty
+                                    ? Image.network(
+                                        model.coverImageUrl,
+                                        fit: BoxFit.cover,
+                                        alignment: Alignment.topCenter,
+                                        errorBuilder: (_, _, _) =>
+                                            _avatarFallback(model.name),
+                                      )
+                                    : _avatarFallback(model.name),
+                              ),
+                            ),
                           ),
-                          const SizedBox(height: 10),
-                          // Interactive 1-5 Star Rating Bar
+                          const SizedBox(height: 8),
+
+                          // Name + @Handle Inline
                           Wrap(
-                            spacing: 2,
+                            spacing: 6,
+                            runSpacing: 2,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             alignment: WrapAlignment.center,
+                            children: [
+                              Text(
+                                model.name,
+                                style: const TextStyle(
+                                  fontSize: 18.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: Colors.white,
+                                  letterSpacing: -0.3,
+                                ),
+                              ),
+                              if (model.handle.isNotEmpty)
+                                Text(
+                                  '@${model.handle}',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white54,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+
+                          // Compact Star Rating Row
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
                               ...List.generate(5, (index) {
                                 final starValue = index + 1;
                                 final activeThreshold =
                                     _myRating ?? model.ratingAvg.round();
                                 final isFilled = starValue <= activeThreshold;
-                                return IconButton(
-                                  constraints: const BoxConstraints(),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 3,
-                                    vertical: 4,
-                                  ),
-                                  tooltip:
-                                      'Rate $starValue star${starValue > 1 ? 's' : ''}',
-                                  onPressed: _submittingRating
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(12),
+                                  onTap: _submittingRating
                                       ? null
-                                      : () => _submitRating(model.id, starValue),
-                                  icon: Icon(
-                                    isFilled
-                                        ? Icons.star_rounded
-                                        : Icons.star_outline_rounded,
-                                    color: AppTheme.accentGold,
-                                    size: 26,
+                                      : () =>
+                                          _submitRating(model.id, starValue),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 1.5,
+                                      vertical: 2,
+                                    ),
+                                    child: Icon(
+                                      isFilled
+                                          ? Icons.star_rounded
+                                          : Icons.star_outline_rounded,
+                                      color: AppTheme.accentGold,
+                                      size: 17.5,
+                                    ),
                                   ),
                                 );
                               }),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 6),
                               Text(
                                 model.ratingCount > 0
                                     ? '${model.ratingAvg.toStringAsFixed(1)} (${model.ratingCount})'
-                                    : 'Rate this profile',
+                                    : 'Rate profile',
                                 style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13,
+                                  color: Colors.white60,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 11.5,
                                 ),
                               ),
                             ],
                           ),
-                          if (model.bio.isNotEmpty) ...[
-                            const SizedBox(height: 10),
+
+                          // Minimized Bio (2 lines max on mobile/desktop unless expanded)
+                          if (cleanedBio.isNotEmpty) ...[
+                            const SizedBox(height: 5),
                             ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 620),
+                              constraints: const BoxConstraints(maxWidth: 520),
                               child: Text(
-                                model.bio,
+                                cleanedBio,
+                                maxLines: _bioExpanded ? 6 : 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
                                 style: const TextStyle(
-                                  fontSize: 14,
-                                  height: 1.45,
+                                  fontSize: 12,
+                                  height: 1.3,
                                   color: Colors.white70,
                                 ),
-                                textAlign: TextAlign.center,
                               ),
                             ),
+                            if (isLongBio)
+                              GestureDetector(
+                                onTap: () => setState(
+                                  () => _bioExpanded = !_bioExpanded,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Text(
+                                    _bioExpanded ? 'Show less' : 'More',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.accentCyan,
+                                    ),
+                                  ),
+                                ),
+                              ),
                           ],
+
+                          // Compact Social Pills
                           if (model.socialLinks.isNotEmpty) ...[
-                            const SizedBox(height: 16),
+                            const SizedBox(height: 7),
                             Wrap(
-                              spacing: 10,
-                              runSpacing: 8,
+                              spacing: 6,
+                              runSpacing: 6,
                               alignment: WrapAlignment.center,
                               children: model.socialLinks.entries.map((entry) {
-                                return ActionChip(
-                                  avatar: const Icon(
-                                    Icons.open_in_new_rounded,
-                                    size: 15,
-                                    color: AppTheme.accentCyan,
-                                  ),
-                                  label: Text(entry.key),
-                                  backgroundColor:
-                                      Colors.white.withValues(alpha: 0.08),
-                                  labelStyle: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                  ),
-                                  side: BorderSide(
-                                    color: Colors.white.withValues(alpha: 0.12),
-                                  ),
-                                  onPressed: () =>
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(18),
+                                  onTap: () =>
                                       _openExternalLink(context, entry.value),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.07),
+                                      borderRadius: BorderRadius.circular(18),
+                                      border: Border.all(
+                                        color: Colors.white
+                                            .withValues(alpha: 0.12),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.open_in_new_rounded,
+                                          size: 11.5,
+                                          color: AppTheme.accentCyan,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          entry.key,
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 );
                               }).toList(),
                             ),
@@ -523,33 +651,33 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
                       ),
                     ),
 
-                    const SizedBox(height: 32),
+                    const SizedBox(height: 14),
 
-                    // 3. Direct 3 Cards: Photos | Exclusive Content | Videos
+                    // 3. Dynamic Media Cards (hover swap disabled on Photos & Videos)
                     LayoutBuilder(
                       builder: (context, constraints) {
-                        final isMobile = constraints.maxWidth < 650;
+                        final isMobile = constraints.maxWidth < 680;
                         return GridView.count(
                           shrinkWrap: true,
                           physics: const NeverScrollableScrollPhysics(),
                           crossAxisCount: isMobile ? 1 : 3,
-                          crossAxisSpacing: 28,
-                          mainAxisSpacing: 28,
-                          childAspectRatio: isMobile ? 1.15 : 0.74,
+                          crossAxisSpacing: 18,
+                          mainAxisSpacing: 16,
+                          childAspectRatio: isMobile ? 1.25 : 0.76,
                           children: [
                             StackedCard(
                               label: 'Photos',
-                              sublabel: 'Browse Gallery',
+                              sublabel: effectivePhotos.isNotEmpty
+                                  ? '${photoItems.length} Photos • Browse'
+                                  : 'Browse Gallery',
                               onTap: () =>
-                                  context.push('/creator/$safeSlug/photos'),
-                              secondaryChild: _buildCardHoverMedia(
-                                model.hoverImageUrl,
-                                'Browse Photos',
-                              ),
-                              child: _buildCardMedia(
-                                model.coverImageUrl,
-                                Icons.photo_library_outlined,
-                                AppTheme.accentCyan,
+                                  context.go('/creator/$safeSlug/photos'),
+                              child: _RotatingPhotoPreview(
+                                items: effectivePhotos,
+                                fallbackUrl: model.hoverImageUrl.isNotEmpty
+                                    ? model.hoverImageUrl
+                                    : model.coverImageUrl,
+                                accent: AppTheme.accentCyan,
                               ),
                             ),
                             StackedCard(
@@ -576,17 +704,15 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
                             ),
                             StackedCard(
                               label: 'Videos',
-                              sublabel: 'Watch Clips',
+                              sublabel: videoItems.isNotEmpty
+                                  ? '${videoItems.length} Clips • Watch'
+                                  : 'Watch Clips',
                               onTap: () =>
-                                  context.push('/creator/$safeSlug/videos'),
-                              secondaryChild: _buildCardHoverMedia(
-                                model.hoverImageUrl,
-                                'Watch Videos',
-                              ),
-                              child: _buildCardMedia(
-                                model.coverImageUrl,
-                                Icons.play_circle_outline_rounded,
-                                AppTheme.accentRose,
+                                  context.go('/creator/$safeSlug/videos'),
+                              child: _RotatingVideoPreview(
+                                items: videoItems,
+                                fallbackUrl: model.coverImageUrl,
+                                accent: AppTheme.accentRose,
                               ),
                             ),
                           ],
@@ -603,6 +729,21 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
     );
   }
 
+  Widget _avatarFallback(String name) {
+    return Container(
+      color: AppTheme.cardFill,
+      alignment: Alignment.center,
+      child: Text(
+        name.isNotEmpty ? name[0].toUpperCase() : '?',
+        style: const TextStyle(
+          fontSize: 24,
+          fontWeight: FontWeight.w800,
+          color: Colors.white,
+        ),
+      ),
+    );
+  }
+
   Widget _buildCardMedia(String url, IconData badgeIcon, Color accent) {
     final uri = Uri.tryParse(url);
     if (url.isEmpty || uri == null || !uri.hasScheme) {
@@ -615,7 +756,7 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
           ),
         ),
         child: Center(
-          child: Icon(badgeIcon, size: 56, color: accent.withValues(alpha: 0.85)),
+          child: Icon(badgeIcon, size: 50, color: accent.withValues(alpha: 0.85)),
         ),
       );
     }
@@ -629,15 +770,15 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
           errorBuilder: (_, _, _) => Container(
             color: AppTheme.cardFill,
             child: Center(
-              child: Icon(badgeIcon, size: 52, color: Colors.white24),
+              child: Icon(badgeIcon, size: 46, color: Colors.white24),
             ),
           ),
         ),
         Positioned(
-          top: 12,
-          right: 12,
+          top: 10,
+          right: 10,
           child: Container(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.all(7),
             decoration: BoxDecoration(
               color: Colors.black.withValues(alpha: 0.65),
               shape: BoxShape.circle,
@@ -645,7 +786,7 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
                 color: accent.withValues(alpha: 0.55),
               ),
             ),
-            child: Icon(badgeIcon, size: 18, color: accent),
+            child: Icon(badgeIcon, size: 16, color: accent),
           ),
         ),
       ],
@@ -679,6 +820,407 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
       hoverUrl,
       fit: BoxFit.cover,
       errorBuilder: (_, _, _) => const SizedBox.shrink(),
+    );
+  }
+}
+
+class _RotatingPhotoPreview extends StatefulWidget {
+  final List<MediaItem> items;
+  final String fallbackUrl;
+  final Color accent;
+
+  const _RotatingPhotoPreview({
+    required this.items,
+    required this.fallbackUrl,
+    required this.accent,
+  });
+
+  @override
+  State<_RotatingPhotoPreview> createState() => _RotatingPhotoPreviewState();
+}
+
+class _RotatingPhotoPreviewState extends State<_RotatingPhotoPreview> {
+  final Random _random = Random();
+  Timer? _timer;
+  int _currentIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _pickInitialIndex();
+    _startTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RotatingPhotoPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.items.length != widget.items.length) {
+      _pickInitialIndex();
+      _startTimer();
+    }
+  }
+
+  void _pickInitialIndex() {
+    if (widget.items.isNotEmpty) {
+      _currentIndex = _random.nextInt(widget.items.length);
+    } else {
+      _currentIndex = 0;
+    }
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    if (widget.items.length <= 1) return;
+    _timer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (!mounted || widget.items.length <= 1) return;
+      int next = _random.nextInt(widget.items.length);
+      if (next == _currentIndex) {
+        next = (_currentIndex + 1) % widget.items.length;
+      }
+      setState(() => _currentIndex = next);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeUrl = widget.items.isNotEmpty
+        ? widget.items[_currentIndex % widget.items.length].thumbnailUrl
+        : widget.fallbackUrl;
+
+    final uri = Uri.tryParse(activeUrl);
+    if (activeUrl.isEmpty || uri == null || !uri.hasScheme) {
+      return Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              AppTheme.surfaceElevated,
+              widget.accent.withValues(alpha: 0.16),
+            ],
+          ),
+        ),
+        child: Center(
+          child: Icon(
+            Icons.photo_library_outlined,
+            size: 50,
+            color: widget.accent.withValues(alpha: 0.85),
+          ),
+        ),
+      );
+    }
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 550),
+          switchInCurve: Curves.easeOut,
+          switchOutCurve: Curves.easeIn,
+          child: SizedBox.expand(
+            key: ValueKey<String>(activeUrl),
+            child: Image.network(
+              activeUrl,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => Container(
+                color: AppTheme.cardFill,
+                child: const Center(
+                  child: Icon(
+                    Icons.photo_library_outlined,
+                    size: 46,
+                    color: Colors.white24,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 10,
+          right: 10,
+          child: Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.65),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: widget.accent.withValues(alpha: 0.55),
+              ),
+            ),
+            child: Icon(
+              Icons.photo_library_outlined,
+              size: 16,
+              color: widget.accent,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RotatingVideoPreview extends StatefulWidget {
+  final List<MediaItem> items;
+  final String fallbackUrl;
+  final Color accent;
+
+  const _RotatingVideoPreview({
+    required this.items,
+    required this.fallbackUrl,
+    required this.accent,
+  });
+
+  @override
+  State<_RotatingVideoPreview> createState() => _RotatingVideoPreviewState();
+}
+
+class _RotatingVideoPreviewState extends State<_RotatingVideoPreview> {
+  final Random _random = Random();
+  Timer? _timer;
+  int _currentIndex = 0;
+  VideoPlayerController? _controller;
+  bool _videoReady = false;
+  String? _loadedVideoUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _pickInitialIndex();
+    _initCurrentVideo();
+    _startTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RotatingVideoPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.items.length != widget.items.length) {
+      _pickInitialIndex();
+      _initCurrentVideo();
+      _startTimer();
+    }
+  }
+
+  void _pickInitialIndex() {
+    if (widget.items.isNotEmpty) {
+      _currentIndex = _random.nextInt(widget.items.length);
+    } else {
+      _currentIndex = 0;
+    }
+  }
+
+  bool _isDirectPlayableVideo(String url) {
+    final lower = url.toLowerCase();
+    return lower.contains('.mp4') ||
+        lower.contains('.webm') ||
+        lower.contains('.mov') ||
+        lower.contains('.m3u8');
+  }
+
+  Future<void> _initCurrentVideo() async {
+    if (widget.items.isEmpty) {
+      await _disposeController();
+      return;
+    }
+
+    final item = widget.items[_currentIndex % widget.items.length];
+    final url = item.mediaUrl.trim();
+    if (url.isEmpty || !_isDirectPlayableVideo(url)) {
+      await _disposeController();
+      return;
+    }
+    if (_loadedVideoUrl == url && _controller != null) return;
+
+    await _disposeController();
+    _loadedVideoUrl = url;
+
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme) return;
+
+    try {
+      final controller = VideoPlayerController.networkUrl(uri);
+      _controller = controller;
+      await controller.initialize();
+      await controller.setVolume(0);
+      await controller.setLooping(true);
+      await controller.play();
+      if (mounted && _controller == controller) {
+        setState(() => _videoReady = true);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _videoReady = false);
+      }
+    }
+  }
+
+  Future<void> _disposeController() async {
+    final old = _controller;
+    _controller = null;
+    _loadedVideoUrl = null;
+    if (mounted && _videoReady) {
+      setState(() => _videoReady = false);
+    }
+    try {
+      await old?.dispose();
+    } catch (_) {}
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    if (widget.items.length <= 1) return;
+    _timer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (!mounted || widget.items.length <= 1) return;
+      int next = _random.nextInt(widget.items.length);
+      if (next == _currentIndex) {
+        next = (_currentIndex + 1) % widget.items.length;
+      }
+      setState(() => _currentIndex = next);
+      _initCurrentVideo();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currentItem = widget.items.isNotEmpty
+        ? widget.items[_currentIndex % widget.items.length]
+        : null;
+    final posterUrl = currentItem != null && currentItem.thumbnailUrl.isNotEmpty
+        ? currentItem.thumbnailUrl
+        : widget.fallbackUrl;
+
+    final controller = _controller;
+    final showLiveVideo =
+        _videoReady && controller != null && controller.value.isInitialized;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (showLiveVideo)
+          FittedBox(
+            fit: BoxFit.cover,
+            clipBehavior: Clip.hardEdge,
+            child: SizedBox(
+              width: controller.value.size.width > 0
+                  ? controller.value.size.width
+                  : 360,
+              height: controller.value.size.height > 0
+                  ? controller.value.size.height
+                  : 640,
+              child: VideoPlayer(controller),
+            ),
+          )
+        else
+          _buildPoster(posterUrl),
+
+        Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.black.withValues(alpha: 0.15),
+                Colors.transparent,
+                Colors.black.withValues(alpha: 0.45),
+              ],
+            ),
+          ),
+        ),
+        Center(
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.55),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: widget.accent.withValues(alpha: 0.75),
+                width: 1.5,
+              ),
+            ),
+            child: const Icon(
+              Icons.play_arrow_rounded,
+              size: 30,
+              color: Colors.white,
+            ),
+          ),
+        ),
+        Positioned(
+          top: 10,
+          right: 10,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: widget.accent.withValues(alpha: 0.6),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.videocam_rounded,
+                  size: 13,
+                  color: widget.accent,
+                ),
+                const SizedBox(width: 4),
+                const Text(
+                  'PREVIEW',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPoster(String url) {
+    final uri = Uri.tryParse(url);
+    if (url.isEmpty || uri == null || !uri.hasScheme) {
+      return Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              AppTheme.surfaceElevated,
+              widget.accent.withValues(alpha: 0.18),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 550),
+      child: SizedBox.expand(
+        key: ValueKey<String>(url),
+        child: Image.network(
+          url,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => Container(color: AppTheme.cardFill),
+        ),
+      ),
     );
   }
 }

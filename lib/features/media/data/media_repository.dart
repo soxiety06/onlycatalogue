@@ -69,8 +69,37 @@ class MediaItem {
 
 class MediaRepository {
   final SupabaseClient _client;
+  final Map<String, String> _slugToUuidCache = {};
 
   MediaRepository(this._client);
+
+  Future<String?> _resolveModelUuid(String idOrSlug) async {
+    final trimmed = idOrSlug.trim();
+    if (trimmed.isEmpty) return null;
+    if (ModelRepository.isUuid(trimmed)) return trimmed;
+
+    final cleanHandle =
+        (trimmed.startsWith('@') ? trimmed.substring(1) : trimmed)
+            .toLowerCase();
+    if (cleanHandle.isEmpty) return null;
+
+    final cached = _slugToUuidCache[cleanHandle];
+    if (cached != null) return cached;
+
+    final row = await _client
+        .from('models')
+        .select('id')
+        .eq('is_active', true)
+        .ilike('handle', cleanHandle)
+        .maybeSingle();
+
+    final uuid = row?['id']?.toString().trim();
+    if (uuid != null && uuid.isNotEmpty) {
+      _slugToUuidCache[cleanHandle] = uuid;
+      return uuid;
+    }
+    return null;
+  }
 
   /// Fetches all published media items for a creator filtered only by [mediaType],
   /// ignoring legacy categories (`lifestyle`, `tiktok`, `lingerie`, `all`, etc.).
@@ -82,6 +111,11 @@ class MediaRepository {
       throw const FormatException('Invalid creator identifier.');
     }
 
+    final resolvedModelId = await _resolveModelUuid(modelId);
+    if (resolvedModelId == null) {
+      return const [];
+    }
+
     final typeString = mediaType == MediaType.video ? 'video' : 'photo';
 
     final response = await _client
@@ -89,7 +123,7 @@ class MediaRepository {
         .select(
           'id, model_id, media_type, title, media_url, thumbnail_url, aspect_ratio, sort_order, is_published, created_at',
         )
-        .eq('model_id', modelId)
+        .eq('model_id', resolvedModelId)
         .eq('media_type', typeString)
         .eq('is_published', true)
         .order('sort_order', ascending: true)
@@ -111,8 +145,11 @@ class MediaRepository {
     if (!ModelRepository.isValidModelId(modelId)) return;
 
     try {
+      final resolvedModelId = await _resolveModelUuid(modelId);
+      if (resolvedModelId == null) return;
+
       await _client.from('analytics_events').insert({
-        'model_id': modelId,
+        'model_id': resolvedModelId,
         if (mediaId != null && mediaId.isNotEmpty) 'media_id': mediaId,
         'event_type': eventType,
       });

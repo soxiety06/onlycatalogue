@@ -56,16 +56,16 @@ CustomTransitionPage<void> _buildSmoothPage({
 }
 
 final appRouterProvider = Provider<GoRouter>((ref) {
+  GoRouter.optionURLReflectsImperativeAPIs = true;
+
   final refreshNotifier = _RouterRefreshNotifier(ref);
   ref.onDispose(refreshNotifier.dispose);
 
   return GoRouter(
-    initialLocation: '/',
     refreshListenable: refreshNotifier,
     redirect: (context, state) {
       final location = state.matchedLocation;
 
-      // Protect /only-admin behind live Supabase admin authentication
       if (location == '/only-admin') {
         final isAdminAuthed = ref.read(adminAuthProvider);
         if (!isAdminAuthed) {
@@ -79,11 +79,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       }
 
       if (location.startsWith('/creator/') || location.startsWith('/model/')) {
-        final isVerified = ref.read(ageVerifiedProvider);
-        if (!isVerified) {
-          return '/';
-        }
-
         final slug = (state.pathParameters['slug'] ??
                 state.pathParameters['modelId'] ??
                 '')
@@ -148,7 +143,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
         ],
       ),
-      // Legacy /model/:modelId routes redirect cleanly to /creator/:slug
       GoRoute(
         path: '/model/:modelId',
         redirect: (context, state) {
