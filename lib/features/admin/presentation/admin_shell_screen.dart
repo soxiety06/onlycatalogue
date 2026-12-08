@@ -1,12 +1,13 @@
 import 'dart:async';
-import 'dart:js_interop';
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:web/web.dart' as web;
 
 import '../../../core/constants/countries.dart';
 import '../../../core/widgets/gradient_scaffold.dart';
@@ -15,6 +16,7 @@ import '../../directory/domain/media_item.dart';
 import '../../directory/domain/model_entity.dart';
 import '../data/admin_repository.dart';
 import 'analytics_tab.dart';
+import 'widgets/admin_live_and_vault_widgets.dart';
 
 final adminModelsProvider = FutureProvider<List<ModelEntity>>((ref) async {
   return ref.watch(adminRepositoryProvider).fetchAllAdminModels();
@@ -46,51 +48,44 @@ class _PickedFile {
   }
 }
 
+const Set<String> _videoExtensions = {
+  'mp4',
+  'm4v',
+  'mov',
+  'webm',
+  'mkv',
+  'avi',
+  'wmv',
+  'flv',
+  '3gp',
+  '3g2',
+  'ogv',
+  'ogg',
+  'mpeg',
+  'mpg',
+  'mpe',
+  'ts',
+  'm2ts',
+  'mts',
+  'vob',
+  'f4v',
+  'm3u8',
+};
+
 Future<List<_PickedFile>> _pickFiles({
-  required String accept,
   bool allowMultiple = false,
 }) async {
-  final input = web.HTMLInputElement()
-    ..type = 'file'
-    ..accept = accept
-    ..multiple = allowMultiple;
+  final files = await FilePicker.pickFiles(type: FileType.any);
+  if (files.isEmpty) return const [];
 
-  final completer = Completer<List<_PickedFile>>();
-  var changeStarted = false;
-
-  input.onChange.listen((_) async {
-    changeStarted = true;
-    final fileList = input.files;
-    if (fileList == null || fileList.length == 0) {
-      if (!completer.isCompleted) completer.complete(const []);
-      return;
-    }
-
-    final results = <_PickedFile>[];
-    for (var i = 0; i < fileList.length; i++) {
-      final file = fileList.item(i);
-      if (file == null) continue;
-      final arrayBuffer = await file.arrayBuffer().toDart;
-      final bytes = arrayBuffer.toDart.asUint8List();
-      results.add(_PickedFile(name: file.name, bytes: bytes));
-    }
-
-    if (!completer.isCompleted) completer.complete(results);
-  });
-
-  web.window.addEventListener(
-    'focus',
-    ((web.Event _) {
-      Timer(const Duration(milliseconds: 300), () {
-        if (!changeStarted && !completer.isCompleted) {
-          completer.complete(const []);
-        }
-      });
-    }).toJS,
-  );
-
-  input.click();
-  return completer.future;
+  final selected = allowMultiple ? files : [files.first];
+  final picked = <_PickedFile>[];
+  for (final file in selected) {
+    final bytes = await file.xFile.readAsBytes();
+    if (bytes.isEmpty) continue;
+    picked.add(_PickedFile(name: file.name, bytes: bytes));
+  }
+  return picked;
 }
 
 class AdminShellScreen extends ConsumerStatefulWidget {
@@ -104,6 +99,14 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
   int _tabIndex = 0; // 0 = Creators, 1 = Media Vault, 2 = Analytics
   String? _selectedModelId;
   bool _busy = false;
+  final TextEditingController _creatorSearchCtrl = TextEditingController();
+  String _creatorSearchQuery = '';
+
+  @override
+  void dispose() {
+    _creatorSearchCtrl.dispose();
+    super.dispose();
+  }
 
   void _invalidateAll([String? modelId]) {
     ref.invalidate(adminModelsProvider);
@@ -331,7 +334,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
             Future<void> pickCover(bool isFront) async {
-              final files = await _pickFiles(accept: 'image/*');
+              final files = await _pickFiles(allowMultiple: false);
               if (files.isNotEmpty) {
                 setDialogState(() {
                   if (isFront) {
@@ -363,8 +366,6 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                 final sortedBlocked = blockedCountries.toList()..sort();
                 final rawLink = exclusiveCtrl.text.trim();
 
-                // Store destination link strictly in creator_private_links (crawler-proof)
-                // and leave exclusive_url null on public.models so crawlers cannot read it.
                 late final ModelEntity model;
                 if (isEdit) {
                   model = await repo.updateModelProfile(existing.id, {
@@ -489,7 +490,6 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                         hint: 'https://...',
                       ),
                       const SizedBox(height: 14),
-                      // Geo-Block Countries Selector
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
@@ -697,11 +697,381 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
     }
   }
 
-  Future<void> _uploadMediaForModel(ModelEntity model) async {
-    final files = await _pickFiles(
-      accept: 'image/*,video/*',
-      allowMultiple: true,
+  Future<void> _openUploadSourceChooser(
+    ModelEntity model, {
+    String? forceMediaType,
+  }) async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF141622),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+        ),
+        title: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Upload Media',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Destination: ${model.displayName} (@${model.handle})',
+                    style:
+                        const TextStyle(color: Colors.white60, fontSize: 12.5),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              icon: const Icon(Icons.close_rounded, color: Colors.white60),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _UploadSourceOptionTile(
+                icon: Icons.computer_rounded,
+                accent: const Color(0xFF00AEEF),
+                title: 'Upload from Computer / Device',
+                subtitle: 'Select one or multiple local photo & video files',
+                onTap: () => Navigator.of(ctx).pop('device'),
+              ),
+              const SizedBox(height: 10),
+              _UploadSourceOptionTile(
+                icon: Icons.link_rounded,
+                accent: const Color(0xFFA855F7),
+                title: 'Import from Direct Link',
+                subtitle:
+                    'Paste direct HTTPS image or video URLs (one per line)',
+                onTap: () => Navigator.of(ctx).pop('link'),
+              ),
+              const SizedBox(height: 10),
+              _UploadSourceOptionTile(
+                icon: Icons.add_to_drive_rounded,
+                accent: const Color(0xFF34D399),
+                title: 'Import from Google Drive',
+                subtitle:
+                    'Supports single file links or an entire public Drive folder',
+                onTap: () => Navigator.of(ctx).pop('gdrive'),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
+
+    if (!mounted || choice == null) return;
+
+    if (choice == 'device') {
+      await _uploadMediaForModel(model, forceMediaType: forceMediaType);
+    } else if (choice == 'link') {
+      await _openRemoteImportDialog(
+        model,
+        mode: 'link',
+        initialMediaType: forceMediaType ?? 'auto',
+      );
+    } else if (choice == 'gdrive') {
+      await _openRemoteImportDialog(
+        model,
+        mode: 'gdrive',
+        initialMediaType: forceMediaType ?? 'auto',
+      );
+    }
+  }
+
+  Future<void> _openRemoteImportDialog(
+    ModelEntity model, {
+    required String mode, // 'link' or 'gdrive'
+    String initialMediaType = 'auto',
+  }) async {
+    final linksCtrl = TextEditingController();
+    String typeOverride = initialMediaType;
+    final isDrive = mode == 'gdrive';
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) {
+        bool importing = false;
+        String statusText = '';
+        String? errorText;
+
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            Future<void> startImport() async {
+              final rawLines = linksCtrl.text
+                  .split(RegExp(r'[\r\n,]+'))
+                  .map((s) => s.trim())
+                  .where((s) => s.isNotEmpty)
+                  .toList();
+
+              if (rawLines.isEmpty) {
+                setDialogState(() {
+                  errorText = isDrive
+                      ? 'Paste at least one public Google Drive file or folder link.'
+                      : 'Paste at least one direct HTTPS photo or video link.';
+                });
+                return;
+              }
+
+              setDialogState(() {
+                importing = true;
+                errorText = null;
+                statusText = 'Processing ${rawLines.length} link(s)...';
+              });
+
+              final repo = ref.read(adminRepositoryProvider);
+              const r2Base = String.fromEnvironment(
+                'R2_API_BASE_URL',
+                defaultValue: 'https://onlycatalogue.com',
+              );
+              const r2Secret = String.fromEnvironment('R2_UPLOAD_SECRET');
+
+              int importedCount = 0;
+              final failures = <String>[];
+
+              for (int i = 0; i < rawLines.length; i++) {
+                setDialogState(() {
+                  statusText = isDrive
+                      ? 'Importing Drive link ${i + 1} of ${rawLines.length} (folders may take a moment)...'
+                      : 'Downloading URL ${i + 1} of ${rawLines.length}...';
+                });
+
+                try {
+                  final endpoint = isDrive
+                      ? '$r2Base/api/r2/import-gdrive'
+                      : '$r2Base/api/r2/import-url';
+
+                  final res = await http.post(
+                    Uri.parse(endpoint),
+                    headers: {
+                      'Authorization': 'Bearer $r2Secret',
+                      'Content-Type': 'application/json',
+                    },
+                    body: jsonEncode({
+                      if (isDrive)
+                        'driveUrl': rawLines[i]
+                      else
+                        'sourceUrl': rawLines[i],
+                      'modelId': model.id,
+                      if (typeOverride != 'auto')
+                        'forceMediaType': typeOverride,
+                    }),
+                  );
+
+                  final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+                  if (res.statusCode < 200 || res.statusCode >= 300) {
+                    failures.add(
+                      'Link ${i + 1}: ${decoded['error'] ?? 'HTTP ${res.statusCode}'}',
+                    );
+                    continue;
+                  }
+
+                  final items =
+                      (decoded['items'] as List<dynamic>? ?? const []);
+                  for (final rawItem in items) {
+                    final map = rawItem as Map<String, dynamic>;
+                    final publicUrl = map['publicUrl'] as String;
+                    final resolvedType =
+                        (map['mediaType'] as String?) ?? 'photo';
+
+                    await repo.addMediaItem(
+                      modelId: model.id,
+                      mediaUrl: publicUrl,
+                      mediaType: resolvedType,
+                      category: 'all',
+                      aspectRatio: resolvedType == 'video' ? '9:16' : '4:5',
+                    );
+                    importedCount++;
+                  }
+
+                  final partialErrors =
+                      (decoded['errors'] as List<dynamic>? ?? const []);
+                  for (final err in partialErrors) {
+                    failures.add(err.toString());
+                  }
+                } catch (e) {
+                  failures.add('Link ${i + 1}: $e');
+                }
+              }
+
+              _invalidateAll(model.id);
+
+              if (failures.isEmpty) {
+                if (dialogCtx.mounted) Navigator.of(dialogCtx).pop();
+                _showSnack(
+                  'Imported $importedCount media item(s) to Cloudflare R2.',
+                );
+              } else {
+                setDialogState(() {
+                  importing = false;
+                  statusText = 'Imported $importedCount item(s).';
+                  errorText = failures.join('\n');
+                });
+              }
+            }
+
+            return AlertDialog(
+              backgroundColor: const Color(0xFF141622),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+              ),
+              title: Text(
+                isDrive
+                    ? 'Import from Google Drive → ${model.displayName}'
+                    : 'Import from Direct Link → ${model.displayName}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              content: SizedBox(
+                width: 490,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      isDrive
+                          ? 'Paste public Google Drive file links OR a public Google Drive folder link (one per line). Make sure sharing is set to "Anyone with the link".'
+                          : 'Paste direct HTTPS image or video URLs (one per line). Files will be downloaded and saved to your R2 bucket.',
+                      style:
+                          const TextStyle(color: Colors.white70, fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: linksCtrl,
+                      maxLines: 5,
+                      enabled: !importing,
+                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                      decoration: InputDecoration(
+                        hintText: isDrive
+                            ? 'https://drive.google.com/drive/folders/1AbC...\nhttps://drive.google.com/file/d/2XyZ.../view'
+                            : 'https://example.com/photo.jpg\nhttps://example.com/clip.mp4',
+                        hintStyle: const TextStyle(color: Colors.white30),
+                        filled: true,
+                        fillColor: Colors.white.withValues(alpha: 0.06),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: typeOverride,
+                      dropdownColor: const Color(0xFF141622),
+                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                      decoration: InputDecoration(
+                        labelText: 'Media Type',
+                        labelStyle: const TextStyle(color: Colors.white70),
+                        filled: true,
+                        fillColor: Colors.white.withValues(alpha: 0.06),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'auto',
+                          child: Text('Auto-detect (Photos & Videos)'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'photo',
+                          child: Text('Force Photo'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'video',
+                          child: Text('Force Video'),
+                        ),
+                      ],
+                      onChanged: importing
+                          ? null
+                          : (val) {
+                              if (val != null) {
+                                setDialogState(() => typeOverride = val);
+                              }
+                            },
+                    ),
+                    if (statusText.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        statusText,
+                        style: const TextStyle(
+                          color: Color(0xFF34D399),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    if (errorText != null) ...[
+                      const SizedBox(height: 8),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 120),
+                        child: SingleChildScrollView(
+                          child: Text(
+                            errorText!,
+                            style: const TextStyle(
+                              color: Color(0xFFFCA5A5),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed:
+                      importing ? null : () => Navigator.of(dialogCtx).pop(),
+                  child: const Text('Close'),
+                ),
+                ElevatedButton.icon(
+                  onPressed: importing ? null : startImport,
+                  icon: const Icon(Icons.cloud_download_rounded, size: 18),
+                  label: Text(importing ? 'Importing...' : 'Import to R2'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: isDrive
+                        ? const Color(0xFF10B981)
+                        : const Color(0xFFA855F7),
+                    foregroundColor: Colors.white,
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    linksCtrl.dispose();
+  }
+
+  Future<void> _uploadMediaForModel(
+    ModelEntity model, {
+    String? forceMediaType,
+  }) async {
+    final files = await _pickFiles(allowMultiple: true);
     if (files.isEmpty) return;
 
     setState(() => _busy = true);
@@ -711,18 +1081,22 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
 
       for (final file in files) {
         final ext = file.extension;
-        final isVideo = ext == 'mp4' || ext == 'mov' || ext == 'webm';
+        final isVideo = forceMediaType != null
+            ? forceMediaType == 'video'
+            : _videoExtensions.contains(ext);
+        final resolvedType = isVideo ? 'video' : 'photo';
 
         final url = await repo.uploadMediaFile(
           modelId: model.id,
           bytes: file.bytes,
           fileName: file.name,
+          mediaType: resolvedType,
         );
 
         await repo.addMediaItem(
           modelId: model.id,
           mediaUrl: url,
-          mediaType: isVideo ? 'video' : 'photo',
+          mediaType: resolvedType,
           category: 'all',
           aspectRatio: isVideo ? '9:16' : '4:5',
         );
@@ -747,14 +1121,13 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
 
     return GradientScaffold(
       body: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1180),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Top Bar
                 Wrap(
                   spacing: 16,
                   runSpacing: 12,
@@ -865,7 +1238,6 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
 
                 const SizedBox(height: 24),
 
-                // KPI Summary Strip
                 analyticsAsync.when(
                   loading: () => const LinearProgressIndicator(),
                   error: (e, _) => _ErrorBanner(
@@ -906,9 +1278,9 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
 
                 const SizedBox(height: 24),
 
-                // Navigation Pills
                 Wrap(
                   spacing: 10,
+                  runSpacing: 8,
                   children: [
                     _TabChip(
                       label: 'Creators Directory',
@@ -921,7 +1293,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                       onTap: () => setState(() => _tabIndex = 1),
                     ),
                     _TabChip(
-                      label: 'Analytics',
+                      label: 'Analytics & Live Visitors',
                       selected: _tabIndex == 2,
                       onTap: () => setState(() => _tabIndex = 2),
                     ),
@@ -935,13 +1307,19 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                   const SizedBox(height: 16),
                 ],
 
-                // Tab Body
                 if (_tabIndex == 0)
                   _buildCreatorsTab(modelsAsync)
                 else if (_tabIndex == 1)
                   _buildMediaVaultTab(modelsAsync)
                 else
-                  const AnalyticsTab(),
+                  const Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      LiveVisitorsActivityCard(),
+                      SizedBox(height: 20),
+                      AnalyticsTab(),
+                    ],
+                  ),
               ],
             ),
           ),
@@ -1005,121 +1383,93 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
           );
         }
 
+        final q = _creatorSearchQuery.trim().toLowerCase();
+        final filteredModels = q.isEmpty
+            ? models
+            : models.where((m) {
+                return m.displayName.toLowerCase().contains(q) ||
+                    m.handle.toLowerCase().contains(q) ||
+                    '@${m.handle}'.toLowerCase().contains(q) ||
+                    m.bio.toLowerCase().contains(q);
+              }).toList();
+
         return Column(
-          children: models.map((model) {
-            return Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(16),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.05),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+                color: Colors.white.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
               ),
-              child: Wrap(
-                spacing: 16,
-                runSpacing: 12,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                          width: 56,
-                          height: 70,
-                          color: Colors.white.withValues(alpha: 0.08),
-                          child: model.coverFrontUrl.isNotEmpty
-                              ? Image.network(
-                                  model.coverFrontUrl,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, _, _) => const Icon(
-                                    Icons.person_rounded,
-                                    color: Colors.white38,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.person_rounded,
-                                  color: Colors.white38,
-                                ),
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                model.displayName,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              if (model.isFeatured)
-                                const _Badge(
-                                  text: 'SPOTLIGHT',
-                                  color: Color(0xFFFF4D6D),
-                                ),
-                              if (!model.isActive)
-                                const _Badge(
-                                  text: 'HIDDEN',
-                                  color: Colors.amber,
-                                ),
-                              if (model.blockedCountries.isNotEmpty)
-                                _Badge(
-                                  text:
-                                      '${model.blockedCountries.length} GEO-BLOCKED',
-                                  color: const Color(0xFFFCA5A5),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '@${model.handle} • ${model.mediaCount} media • ★ ${model.ratingAvg.toStringAsFixed(1)} (${model.ratingCount}) • ${model.viewCount} views',
-                            style: const TextStyle(
-                              color: Colors.white60,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+              child: TextField(
+                controller: _creatorSearchCtrl,
+                onChanged: (val) => setState(() => _creatorSearchQuery = val),
+                style: const TextStyle(color: Colors.white, fontSize: 14),
+                decoration: InputDecoration(
+                  hintText: 'Search creators by name, @handle, or bio...',
+                  hintStyle: const TextStyle(color: Colors.white54),
+                  prefixIcon: const Icon(
+                    Icons.search_rounded,
+                    color: Color(0xFFFF4D6D),
                   ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () => _uploadMediaForModel(model),
-                        icon: const Icon(Icons.cloud_upload_outlined, size: 17),
-                        label: const Text('Upload Media'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          side: BorderSide(
-                            color: Colors.white.withValues(alpha: 0.2),
+                  suffixIcon: _creatorSearchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            color: Colors.white60,
+                            size: 20,
                           ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Edit Profile',
-                        onPressed: () => _openCreatorDialog(existing: model),
-                        icon: const Icon(
-                          Icons.edit_outlined,
-                          color: Colors.white70,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: model.isFeatured
-                            ? 'Remove Spotlight'
-                            : 'Mark Spotlight',
-                        onPressed: () async {
+                          onPressed: () {
+                            _creatorSearchCtrl.clear();
+                            setState(() => _creatorSearchQuery = '');
+                          },
+                        )
+                      : null,
+                  border: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            if (filteredModels.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 32),
+                child: Center(
+                  child: Text(
+                    'No creators matched "$_creatorSearchQuery"',
+                    style: const TextStyle(color: Colors.white60, fontSize: 14),
+                  ),
+                ),
+              )
+            else
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  final crossAxisCount = width >= 980 ? 3 : 2;
+                  final spacing = width < 520 ? 10.0 : 14.0;
+
+                  return GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: filteredModels.length,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: crossAxisCount,
+                      crossAxisSpacing: spacing,
+                      mainAxisSpacing: spacing,
+                      childAspectRatio: width < 520 ? 0.62 : 0.78,
+                    ),
+                    itemBuilder: (context, index) {
+                      final model = filteredModels[index];
+                      return _AdminCreatorGridCard(
+                        model: model,
+                        onUploadMedia: () => _openUploadSourceChooser(model),
+                        onEdit: () => _openCreatorDialog(existing: model),
+                        onToggleFeatured: () async {
                           try {
                             await ref
                                 .read(adminRepositoryProvider)
@@ -1132,20 +1482,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                             _showSnack('Update failed: $e', isError: true);
                           }
                         },
-                        icon: Icon(
-                          model.isFeatured
-                              ? Icons.star_rounded
-                              : Icons.star_outline_rounded,
-                          color: model.isFeatured
-                              ? const Color(0xFFFF4D6D)
-                              : Colors.white60,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: model.isActive
-                            ? 'Hide from Directory'
-                            : 'Publish to Directory',
-                        onPressed: () async {
+                        onToggleActive: () async {
                           try {
                             await ref
                                 .read(adminRepositoryProvider)
@@ -1158,16 +1495,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                             _showSnack('Update failed: $e', isError: true);
                           }
                         },
-                        icon: Icon(
-                          model.isActive
-                              ? Icons.visibility_rounded
-                              : Icons.visibility_off_rounded,
-                          color: Colors.white70,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Delete Creator',
-                        onPressed: () async {
+                        onDelete: () async {
                           final ok = await _confirmDelete(
                             'Delete ${model.displayName}?',
                             'This will permanently remove the profile, covers, and all uploaded media.',
@@ -1183,17 +1511,12 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                             _showSnack('Delete failed: $e', isError: true);
                           }
                         },
-                        icon: const Icon(
-                          Icons.delete_outline_rounded,
-                          color: Color(0xFFFCA5A5),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                      );
+                    },
+                  );
+                },
               ),
-            );
-          }).toList(),
+          ],
         );
       },
     );
@@ -1241,7 +1564,7 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                   onChanged: (val) => setState(() => _selectedModelId = val),
                 ),
                 ElevatedButton.icon(
-                  onPressed: () => _uploadMediaForModel(activeModel),
+                  onPressed: () => _openUploadSourceChooser(activeModel),
                   icon: const Icon(Icons.upload_file_rounded, size: 18),
                   label: const Text('Upload Photos / Videos'),
                   style: ElevatedButton.styleFrom(
@@ -1261,120 +1584,348 @@ class _AdminShellScreenState extends ConsumerState<AdminShellScreen> {
                 message: 'Failed to load media: $err',
                 onRetry: () => ref.invalidate(adminModelMediaProvider(activeId)),
               ),
-              data: (items) {
-                if (items.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
-                    child: Text(
-                      'No media uploaded for this creator yet.',
-                      style: TextStyle(color: Colors.white60),
-                    ),
-                  );
-                }
-
-                return Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: items.map((item) {
-                    return Container(
-                      width: 170,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.05),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.1),
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          ClipRRect(
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(14),
-                            ),
-                            child: SizedBox(
-                              height: 190,
-                              child: item.mediaType == MediaType.photo
-                                  ? Image.network(
-                                      item.mediaUrl,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) => const Center(
-                                        child: Icon(
-                                          Icons.broken_image_outlined,
-                                          color: Colors.white38,
-                                        ),
-                                      ),
-                                    )
-                                  : Container(
-                                      color: Colors.black45,
-                                      child: const Center(
-                                        child: Icon(
-                                          Icons.play_circle_fill_rounded,
-                                          size: 42,
-                                          color: Colors.white70,
-                                        ),
-                                      ),
-                                    ),
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 6,
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    item.mediaType.name.toUpperCase(),
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white70,
-                                      fontSize: 11,
-                                    ),
-                                  ),
-                                ),
-                                IconButton(
-                                  constraints: const BoxConstraints(),
-                                  padding: EdgeInsets.zero,
-                                  icon: const Icon(
-                                    Icons.delete_outline_rounded,
-                                    size: 18,
-                                    color: Color(0xFFFCA5A5),
-                                  ),
-                                  onPressed: () async {
-                                    final ok = await _confirmDelete(
-                                      'Delete Media Item?',
-                                      'This media file will be permanently removed from storage.',
-                                    );
-                                    if (!ok) return;
-                                    try {
-                                      await ref
-                                          .read(adminRepositoryProvider)
-                                          .deleteMediaItem(item);
-                                      _invalidateAll(activeId);
-                                    } catch (e) {
-                                      _showSnack(
-                                        'Delete failed: $e',
-                                        isError: true,
-                                      );
-                                    }
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
+              data: (items) => SeparatedMediaVaultSection(
+                mediaItems: items,
+                onUploadPhoto: () => _openUploadSourceChooser(
+                  activeModel,
+                  forceMediaType: 'photo',
+                ),
+                onUploadVideo: () => _openUploadSourceChooser(
+                  activeModel,
+                  forceMediaType: 'video',
+                ),
+                onImportGoogleDrive: () => _openRemoteImportDialog(
+                  activeModel,
+                  mode: 'gdrive',
+                ),
+                onSetAsCover: (item, slot) async {
+                  try {
+                    final field =
+                        slot == 'back' ? 'cover_back_url' : 'cover_front_url';
+                    await ref
+                        .read(adminRepositoryProvider)
+                        .updateModelProfile(activeId, {field: item.mediaUrl});
+                    _invalidateAll(activeId);
+                    _showSnack(
+                      slot == 'back'
+                          ? 'Updated hover back cover.'
+                          : 'Updated front profile cover.',
                     );
-                  }).toList(),
-                );
-              },
+                  } catch (e) {
+                    _showSnack('Failed to update cover: $e', isError: true);
+                  }
+                },
+                onBulkDeleteItems: (selectedItems) async {
+                  final ok = await _confirmDelete(
+                    'Delete ${selectedItems.length} Media Item(s)?',
+                    'All ${selectedItems.length} selected files will be permanently removed from R2 and the database.',
+                  );
+                  if (!ok) return;
+                  setState(() => _busy = true);
+                  try {
+                    final repo = ref.read(adminRepositoryProvider);
+                    for (final item in selectedItems) {
+                      await repo.deleteMediaItem(item);
+                    }
+                    _invalidateAll(activeId);
+                    _showSnack('Deleted ${selectedItems.length} item(s).');
+                  } catch (e) {
+                    _showSnack('Bulk delete failed: $e', isError: true);
+                  } finally {
+                    if (mounted) setState(() => _busy = false);
+                  }
+                },
+                onDeleteItem: (item) async {
+                  final ok = await _confirmDelete(
+                    'Delete Media Item?',
+                    'This media file will be permanently removed from storage.',
+                  );
+                  if (!ok) return;
+                  try {
+                    await ref
+                        .read(adminRepositoryProvider)
+                        .deleteMediaItem(item);
+                    _invalidateAll(activeId);
+                  } catch (e) {
+                    _showSnack('Delete failed: $e', isError: true);
+                  }
+                },
+              ),
             ),
           ],
         );
       },
+    );
+  }
+}
+
+class _AdminCreatorGridCard extends StatelessWidget {
+  const _AdminCreatorGridCard({
+    required this.model,
+    required this.onUploadMedia,
+    required this.onEdit,
+    required this.onToggleFeatured,
+    required this.onToggleActive,
+    required this.onDelete,
+  });
+
+  final ModelEntity model;
+  final VoidCallback onUploadMedia;
+  final VoidCallback onEdit;
+  final VoidCallback onToggleFeatured;
+  final VoidCallback onToggleActive;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (model.coverFrontUrl.isNotEmpty)
+                  Image.network(
+                    model.coverFrontUrl,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => const Center(
+                      child: Icon(
+                        Icons.person_rounded,
+                        size: 40,
+                        color: Colors.white38,
+                      ),
+                    ),
+                  )
+                else
+                  const Center(
+                    child: Icon(
+                      Icons.person_rounded,
+                      size: 40,
+                      color: Colors.white38,
+                    ),
+                  ),
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.transparent,
+                          Colors.black.withValues(alpha: 0.85),
+                        ],
+                        stops: const [0.45, 1.0],
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 8,
+                  left: 8,
+                  right: 8,
+                  child: Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: [
+                      if (model.isFeatured)
+                        const _Badge(
+                          text: 'SPOTLIGHT',
+                          color: Color(0xFFFF4D6D),
+                        ),
+                      if (!model.isActive)
+                        const _Badge(
+                          text: 'HIDDEN',
+                          color: Colors.amber,
+                        ),
+                      if (model.blockedCountries.isNotEmpty)
+                        _Badge(
+                          text: '${model.blockedCountries.length} BLOCKED',
+                          color: const Color(0xFFFCA5A5),
+                        ),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  left: 10,
+                  right: 10,
+                  bottom: 8,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        model.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        '@${model.handle} • ${model.mediaCount} media',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Upload Media',
+                  onPressed: onUploadMedia,
+                  icon: const Icon(
+                    Icons.cloud_upload_outlined,
+                    color: Color(0xFF00AEEF),
+                    size: 19,
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Edit Profile',
+                  onPressed: onEdit,
+                  icon: const Icon(
+                    Icons.edit_outlined,
+                    color: Colors.white70,
+                    size: 19,
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: model.isFeatured ? 'Unfeature' : 'Spotlight',
+                  onPressed: onToggleFeatured,
+                  icon: Icon(
+                    model.isFeatured
+                        ? Icons.star_rounded
+                        : Icons.star_outline_rounded,
+                    color: model.isFeatured
+                        ? const Color(0xFFFF4D6D)
+                        : Colors.white60,
+                    size: 19,
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: model.isActive ? 'Hide' : 'Publish',
+                  onPressed: onToggleActive,
+                  icon: Icon(
+                    model.isActive
+                        ? Icons.visibility_rounded
+                        : Icons.visibility_off_rounded,
+                    color: Colors.white70,
+                    size: 19,
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Delete',
+                  onPressed: onDelete,
+                  icon: const Icon(
+                    Icons.delete_outline_rounded,
+                    color: Color(0xFFFCA5A5),
+                    size: 19,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UploadSourceOptionTile extends StatelessWidget {
+  const _UploadSourceOptionTile({
+    required this.icon,
+    required this.accent,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final Color accent;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white.withValues(alpha: 0.05),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, color: accent, size: 22),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        color: Colors.white60,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(
+                Icons.chevron_right_rounded,
+                color: Colors.white54,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

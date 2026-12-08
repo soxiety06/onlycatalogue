@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
@@ -11,9 +11,11 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/seo_meta_updater.dart';
 import '../../../core/widgets/gradient_scaffold.dart';
 import '../../../core/widgets/stacked_card.dart';
+import '../../../core/widgets/visitor_presence_tracker.dart';
 import '../../media/data/media_repository.dart';
 import '../data/geo_and_rating_service.dart';
 import '../data/model_repository.dart';
+import 'widgets/live_cams_section.dart';
 
 class ModelProfileScreen extends ConsumerStatefulWidget {
   final String modelId;
@@ -221,53 +223,40 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
   Widget build(BuildContext context) {
     final modelAsync = ref.watch(modelByIdProvider(widget.modelId));
     final visitorCountry = ref.watch(visitorCountryProvider).value ?? '';
+    final loadedModel = modelAsync.value;
+    final currentSlug = loadedModel?.handle.isNotEmpty == true
+        ? loadedModel!.handle
+        : widget.modelId;
 
-    return GradientScaffold(
-      body: modelAsync.when(
-        loading: () => const Center(
-          child: CircularProgressIndicator(color: AppTheme.accentRose),
-        ),
-        error: (err, _) => Center(
-          child: Container(
-            padding: const EdgeInsets.all(20),
-            margin: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: AppTheme.surfaceElevated,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  err.toString(),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.accentRose,
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: () => context.go('/'),
-                  child: const Text('Back to Directory'),
-                ),
-              ],
-            ),
+    return VisitorPresenceTracker(
+      currentPath: '/creator/${Uri.encodeComponent(currentSlug)}',
+      pageLabel: loadedModel != null
+          ? '${loadedModel.name} (@${loadedModel.handle}) • Profile'
+          : 'Creator Profile',
+      modelId: loadedModel?.id,
+      child: GradientScaffold(
+        body: modelAsync.when(
+          loading: () => const Center(
+            child: CircularProgressIndicator(color: AppTheme.accentRose),
           ),
-        ),
-        data: (model) {
-          if (model == null) {
-            return Center(
+          error: (err, _) => Center(
+            child: Container(
+              padding: const EdgeInsets.all(20),
+              margin: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: AppTheme.surfaceElevated,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text(
-                    'Creator not found',
-                    style: TextStyle(color: Colors.white70, fontSize: 15),
+                  Text(
+                    err.toString(),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
                   ),
                   const SizedBox(height: 12),
                   ElevatedButton(
@@ -280,41 +269,19 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
                   ),
                 ],
               ),
-            );
-          }
-
-          if (visitorCountry.isNotEmpty &&
-              model.blockedCountries.contains(visitorCountry)) {
-            return Center(
-              child: Container(
-                padding: const EdgeInsets.all(24),
-                margin: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: AppTheme.surfaceElevated,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.12),
-                  ),
-                ),
+            ),
+          ),
+          data: (model) {
+            if (model == null) {
+              return Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(
-                      Icons.public_off_rounded,
-                      size: 46,
-                      color: Colors.white38,
-                    ),
-                    const SizedBox(height: 10),
                     const Text(
-                      'This creator profile is not available in your region.',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      textAlign: TextAlign.center,
+                      'Creator not found',
+                      style: TextStyle(color: Colors.white70, fontSize: 15),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppTheme.accentRose,
@@ -325,438 +292,497 @@ class _ModelProfileScreenState extends ConsumerState<ModelProfileScreen> {
                     ),
                   ],
                 ),
+              );
+            }
+
+            if (visitorCountry.isNotEmpty &&
+                model.blockedCountries.contains(visitorCountry)) {
+              return Center(
+                child: Container(
+                  padding: const EdgeInsets.all(24),
+                  margin: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surfaceElevated,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.12),
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.public_off_rounded,
+                        size: 46,
+                        color: Colors.white38,
+                      ),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'This creator profile is not available in your region.',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 14),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.accentRose,
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () => context.go('/'),
+                        child: const Text('Back to Directory'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            final slugOrId =
+                model.handle.isNotEmpty ? model.handle : model.id;
+            final safeSlug = Uri.encodeComponent(slugOrId);
+            final cleanedBio = _compactBio(model.bio);
+            final isLongBio = cleanedBio.length > 90;
+
+            final photosAsync = ref.watch(
+              mediaListProvider(
+                (modelId: model.id, category: 'all', mediaType: MediaType.photo),
               ),
             );
-          }
-
-          final slugOrId =
-              model.handle.isNotEmpty ? model.handle : model.id;
-          final safeSlug = Uri.encodeComponent(slugOrId);
-          final cleanedBio = _compactBio(model.bio);
-          final isLongBio = cleanedBio.length > 90;
-
-          final photosAsync = ref.watch(
-            mediaListProvider(
-              (modelId: model.id, category: 'all', mediaType: MediaType.photo),
-            ),
-          );
-          final videosAsync = ref.watch(
-            mediaListProvider(
-              (modelId: model.id, category: 'all', mediaType: MediaType.video),
-            ),
-          );
-
-          final photoItems = photosAsync.value ?? const <MediaItem>[];
-          final videoItems = videosAsync.value ?? const <MediaItem>[];
-
-          final distinctPhotos = photoItems
-              .where((item) => item.thumbnailUrl != model.coverImageUrl)
-              .toList();
-          final effectivePhotos =
-              distinctPhotos.isNotEmpty ? distinctPhotos : photoItems;
-
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted) return;
-            _loadInitialVisitorStateOnce(model.id);
-            _recordVisitOnce(model.id, visitorCountry);
-            SeoMetaUpdater.updatePageMeta(
-              title:
-                  '${model.name} (@${model.handle}) — Photos, Videos & VIP Profile | Only Catalogue',
-              description: cleanedBio.isNotEmpty
-                  ? cleanedBio
-                  : 'Browse ${model.name} (@${model.handle}) curated photo galleries, video previews, ratings, and exclusive VIP access on Only Catalogue.',
-              canonicalPath: '/creator/$safeSlug',
-              imageUrl: model.coverFrontUrl,
-              jsonLd: {
-                '@context': 'https://schema.org',
-                '@type': 'ProfilePage',
-                'mainEntity': {
-                  '@type': 'Person',
-                  'name': model.name,
-                  'alternateName': '@${model.handle}',
-                  'description': cleanedBio,
-                  'image': model.coverFrontUrl,
-                  if (model.ratingCount > 0)
-                    'aggregateRating': {
-                      '@type': 'AggregateRating',
-                      'ratingValue': model.ratingAvg.toStringAsFixed(1),
-                      'reviewCount': model.ratingCount,
-                      'bestRating': '5',
-                      'worstRating': '1',
-                    },
-                },
-              },
+            final videosAsync = ref.watch(
+              mediaListProvider(
+                (modelId: model.id, category: 'all', mediaType: MediaType.video),
+              ),
             );
-          });
 
-          return SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1040),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // 1. Compact Top Navigation Bar
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        MouseRegion(
-                          cursor: SystemMouseCursors.click,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => context.go('/'),
-                            child: SizedBox(
-                              width: 170,
-                              height: 44,
-                              child: Transform.scale(
-                                scale: 1.2,
-                                alignment: Alignment.centerLeft,
-                                child: Image.asset(
-                                  'assets/images/only_catalogue_logo_2.png',
-                                  fit: BoxFit.contain,
-                                  alignment: Alignment.centerLeft,
-                                  errorBuilder: (_, _, _) => const Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: Text(
-                                      'Only Catalogue',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w900,
-                                        fontSize: 19,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        ElevatedButton.icon(
-                          onPressed: () => context.go('/'),
-                          icon: const Icon(Icons.arrow_back_rounded, size: 15),
-                          label: const Text(
-                            'Directory',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12.5,
-                            ),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            foregroundColor: Colors.white,
-                            backgroundColor: AppTheme.surfaceElevated,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 13,
-                              vertical: 8,
-                            ),
-                            minimumSize: const Size(0, 34),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(20),
-                              side: BorderSide(
-                                color: Colors.white.withValues(alpha: 0.14),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+            final photoItems = photosAsync.value ?? const <MediaItem>[];
+            final videoItems = videosAsync.value ?? const <MediaItem>[];
 
-                    const SizedBox(height: 10),
+            final distinctPhotos = photoItems
+                .where((item) => item.thumbnailUrl != model.coverImageUrl)
+                .toList();
+            final effectivePhotos =
+                distinctPhotos.isNotEmpty ? distinctPhotos : photoItems;
 
-                    // 2. Social-Media Profile Header (Centered Rounded Cropped Avatar + Compact Bio)
-                    Container(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            AppTheme.surfaceElevated,
-                            AppTheme.accentRose.withValues(alpha: 0.09),
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.10),
-                        ),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              _loadInitialVisitorStateOnce(model.id);
+              _recordVisitOnce(model.id, visitorCountry);
+              SeoMetaUpdater.updatePageMeta(
+                title:
+                    '${model.name} (@${model.handle}) — Photos, Videos & VIP Profile | Only Catalogue',
+                description: cleanedBio.isNotEmpty
+                    ? cleanedBio
+                    : 'Browse ${model.name} (@${model.handle}) curated photo galleries, video previews, ratings, and exclusive VIP access on Only Catalogue.',
+                canonicalPath: '/creator/$safeSlug',
+                imageUrl: model.coverFrontUrl,
+                jsonLd: {
+                  '@context': 'https://schema.org',
+                  '@type': 'ProfilePage',
+                  'mainEntity': {
+                    '@type': 'Person',
+                    'name': model.name,
+                    'alternateName': '@${model.handle}',
+                    'description': cleanedBio,
+                    'image': model.coverFrontUrl,
+                    if (model.ratingCount > 0)
+                      'aggregateRating': {
+                        '@type': 'AggregateRating',
+                        'ratingValue': model.ratingAvg.toStringAsFixed(1),
+                        'reviewCount': model.ratingCount,
+                        'bestRating': '5',
+                        'worstRating': '1',
+                      },
+                  },
+                },
+              );
+            });
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1040),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // 1. Compact Top Navigation Bar
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          // Chosen Featured Photo Cropped in Circular Avatar Ring
-                          Container(
-                            padding: const EdgeInsets.all(2.5),
-                            decoration: const BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  AppTheme.accentRose,
-                                  AppTheme.accentCyan,
-                                ],
-                              ),
-                            ),
-                            child: ClipOval(
+                          MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => context.go('/'),
                               child: SizedBox(
-                                width: 72,
-                                height: 72,
-                                child: model.coverImageUrl.isNotEmpty
-                                    ? Image.network(
-                                        model.coverImageUrl,
-                                        fit: BoxFit.cover,
-                                        alignment: Alignment.topCenter,
-                                        errorBuilder: (_, _, _) =>
-                                            _avatarFallback(model.name),
-                                      )
-                                    : _avatarFallback(model.name),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-
-                          // Name + @Handle Inline
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 2,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            alignment: WrapAlignment.center,
-                            children: [
-                              Text(
-                                model.name,
-                                style: const TextStyle(
-                                  fontSize: 18.5,
-                                  fontWeight: FontWeight.w900,
-                                  color: Colors.white,
-                                  letterSpacing: -0.3,
-                                ),
-                              ),
-                              if (model.handle.isNotEmpty)
-                                Text(
-                                  '@${model.handle}',
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.white54,
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 3),
-
-                          // Compact Star Rating Row
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              ...List.generate(5, (index) {
-                                final starValue = index + 1;
-                                final activeThreshold =
-                                    _myRating ?? model.ratingAvg.round();
-                                final isFilled = starValue <= activeThreshold;
-                                return InkWell(
-                                  borderRadius: BorderRadius.circular(12),
-                                  onTap: _submittingRating
-                                      ? null
-                                      : () =>
-                                          _submitRating(model.id, starValue),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 1.5,
-                                      vertical: 2,
-                                    ),
-                                    child: Icon(
-                                      isFilled
-                                          ? Icons.star_rounded
-                                          : Icons.star_outline_rounded,
-                                      color: AppTheme.accentGold,
-                                      size: 17.5,
-                                    ),
-                                  ),
-                                );
-                              }),
-                              const SizedBox(width: 6),
-                              Text(
-                                model.ratingCount > 0
-                                    ? '${model.ratingAvg.toStringAsFixed(1)} (${model.ratingCount})'
-                                    : 'Rate profile',
-                                style: const TextStyle(
-                                  color: Colors.white60,
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 11.5,
-                                ),
-                              ),
-                            ],
-                          ),
-
-                          // Minimized Bio (2 lines max on mobile/desktop unless expanded)
-                          if (cleanedBio.isNotEmpty) ...[
-                            const SizedBox(height: 5),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 520),
-                              child: Text(
-                                cleanedBio,
-                                maxLines: _bioExpanded ? 6 : 2,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  height: 1.3,
-                                  color: Colors.white70,
-                                ),
-                              ),
-                            ),
-                            if (isLongBio)
-                              GestureDetector(
-                                onTap: () => setState(
-                                  () => _bioExpanded = !_bioExpanded,
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.only(top: 2),
-                                  child: Text(
-                                    _bioExpanded ? 'Show less' : 'More',
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppTheme.accentCyan,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-
-                          // Compact Social Pills
-                          if (model.socialLinks.isNotEmpty) ...[
-                            const SizedBox(height: 7),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              alignment: WrapAlignment.center,
-                              children: model.socialLinks.entries.map((entry) {
-                                return InkWell(
-                                  borderRadius: BorderRadius.circular(18),
-                                  onTap: () => _openExternalLink(
-                                    context,
-                                    resolvedModelId: model.id,
-                                    linkLabel: entry.key,
-                                    rawUrl: entry.value,
-                                    visitorCountry: visitorCountry,
-                                  ),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.07),
-                                      borderRadius: BorderRadius.circular(18),
-                                      border: Border.all(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.12),
+                                width: 170,
+                                height: 44,
+                                child: Transform.scale(
+                                  scale: 1.2,
+                                  alignment: Alignment.centerLeft,
+                                  child: Image.asset(
+                                    'assets/images/only_catalogue_logo_2.png',
+                                    fit: BoxFit.contain,
+                                    alignment: Alignment.centerLeft,
+                                    errorBuilder: (_, _, _) => const Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        'Only Catalogue',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 19,
+                                          color: Colors.white,
+                                        ),
                                       ),
                                     ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          Icons.open_in_new_rounded,
-                                          size: 11.5,
-                                          color: AppTheme.accentCyan,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          entry.key,
-                                          style: const TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
                                   ),
-                                );
-                              }).toList(),
+                                ),
+                              ),
                             ),
-                          ],
+                          ),
+                          ElevatedButton.icon(
+                            onPressed: () => context.go('/'),
+                            icon: const Icon(Icons.arrow_back_rounded, size: 15),
+                            label: const Text(
+                              'Directory',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              backgroundColor: AppTheme.surfaceElevated,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 13,
+                                vertical: 8,
+                              ),
+                              minimumSize: const Size(0, 34),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(20),
+                                side: BorderSide(
+                                  color: Colors.white.withValues(alpha: 0.14),
+                                ),
+                              ),
+                            ),
+                          ),
                         ],
                       ),
-                    ),
 
-                    const SizedBox(height: 14),
+                      const SizedBox(height: 10),
 
-                    // 3. Dynamic Media Cards (hover swap disabled on Photos & Videos)
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final isMobile = constraints.maxWidth < 680;
-                        return GridView.count(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          crossAxisCount: isMobile ? 1 : 3,
-                          crossAxisSpacing: 18,
-                          mainAxisSpacing: 16,
-                          childAspectRatio: isMobile ? 1.25 : 0.76,
+                      // 2. Social-Media Profile Header
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              AppTheme.surfaceElevated,
+                              AppTheme.accentRose.withValues(alpha: 0.09),
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.10),
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            StackedCard(
-                              label: 'Photos',
-                              sublabel: effectivePhotos.isNotEmpty
-                                  ? '${photoItems.length} Photos • Browse'
-                                  : 'Browse Gallery',
-                              onTap: () =>
-                                  context.go('/creator/$safeSlug/photos'),
-                              child: _RotatingPhotoPreview(
-                                items: effectivePhotos,
-                                fallbackUrl: model.hoverImageUrl.isNotEmpty
-                                    ? model.hoverImageUrl
-                                    : model.coverImageUrl,
-                                accent: AppTheme.accentCyan,
+                            Container(
+                              padding: const EdgeInsets.all(2.5),
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    AppTheme.accentRose,
+                                    AppTheme.accentCyan,
+                                  ],
+                                ),
+                              ),
+                              child: ClipOval(
+                                child: SizedBox(
+                                  width: 72,
+                                  height: 72,
+                                  child: model.coverImageUrl.isNotEmpty
+                                      ? Image.network(
+                                          model.coverImageUrl,
+                                          fit: BoxFit.cover,
+                                          alignment: Alignment.topCenter,
+                                          errorBuilder: (_, _, _) =>
+                                              _avatarFallback(model.name),
+                                        )
+                                      : _avatarFallback(model.name),
+                                ),
                               ),
                             ),
-                            StackedCard(
-                              label: 'Exclusive Content',
-                              sublabel: 'Private VIP Access',
-                              badgeText: 'VIP',
-                              onTap: () => _openExclusiveContent(
-                                context,
-                                model.id,
-                                model.exclusiveUrl,
-                                visitorCountry,
-                              ),
-                              secondaryChild: _buildCardHoverMedia(
-                                model.hoverImageUrl,
-                                'Unlock VIP Access',
-                              ),
-                              child: _buildCardMedia(
-                                model.hoverImageUrl.isNotEmpty
-                                    ? model.hoverImageUrl
-                                    : model.coverImageUrl,
-                                Icons.lock_open_rounded,
-                                AppTheme.accentGold,
-                              ),
+                            const SizedBox(height: 8),
+
+                            // Name + @Handle Inline
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 2,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                Text(
+                                  model.name,
+                                  style: const TextStyle(
+                                    fontSize: 18.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: Colors.white,
+                                    letterSpacing: -0.3,
+                                  ),
+                                ),
+                                if (model.handle.isNotEmpty)
+                                  Text(
+                                    '@${model.handle}',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white54,
+                                    ),
+                                  ),
+                              ],
                             ),
-                            StackedCard(
-                              label: 'Videos',
-                              sublabel: videoItems.isNotEmpty
-                                  ? '${videoItems.length} Clips • Watch'
-                                  : 'Watch Clips',
-                              onTap: () =>
-                                  context.go('/creator/$safeSlug/videos'),
-                              child: _RotatingVideoPreview(
-                                items: videoItems,
-                                fallbackUrl: model.coverImageUrl,
-                                accent: AppTheme.accentRose,
-                              ),
+                            const SizedBox(height: 3),
+
+                            // Compact Star Rating Row
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                ...List.generate(5, (index) {
+                                  final starValue = index + 1;
+                                  final activeThreshold =
+                                      _myRating ?? model.ratingAvg.round();
+                                  final isFilled = starValue <= activeThreshold;
+                                  return InkWell(
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: _submittingRating
+                                        ? null
+                                        : () =>
+                                            _submitRating(model.id, starValue),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 1.5,
+                                        vertical: 2,
+                                      ),
+                                      child: Icon(
+                                        isFilled
+                                            ? Icons.star_rounded
+                                            : Icons.star_outline_rounded,
+                                        color: AppTheme.accentGold,
+                                        size: 17.5,
+                                      ),
+                                    ),
+                                  );
+                                }),
+                                const SizedBox(width: 6),
+                                Text(
+                                  model.ratingCount > 0
+                                      ? '${model.ratingAvg.toStringAsFixed(1)} (${model.ratingCount})'
+                                      : 'Rate profile',
+                                  style: const TextStyle(
+                                    color: Colors.white60,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ],
                             ),
+
+                            // Minimized Bio
+                            if (cleanedBio.isNotEmpty) ...[
+                              const SizedBox(height: 5),
+                              ConstrainedBox(
+                                constraints:
+                                    const BoxConstraints(maxWidth: 520),
+                                child: Text(
+                                  cleanedBio,
+                                  maxLines: _bioExpanded ? 6 : 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    height: 1.3,
+                                    color: Colors.white70,
+                                  ),
+                                ),
+                              ),
+                              if (isLongBio)
+                                GestureDetector(
+                                  onTap: () => setState(
+                                    () => _bioExpanded = !_bioExpanded,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(top: 2),
+                                    child: Text(
+                                      _bioExpanded ? 'Show less' : 'More',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppTheme.accentCyan,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+
+                            // Compact Social Pills
+                            if (model.socialLinks.isNotEmpty) ...[
+                              const SizedBox(height: 7),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                alignment: WrapAlignment.center,
+                                children: model.socialLinks.entries.map((entry) {
+                                  return InkWell(
+                                    borderRadius: BorderRadius.circular(18),
+                                    onTap: () => _openExternalLink(
+                                      context,
+                                      resolvedModelId: model.id,
+                                      linkLabel: entry.key,
+                                      rawUrl: entry.value,
+                                      visitorCountry: visitorCountry,
+                                    ),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.07),
+                                        borderRadius: BorderRadius.circular(18),
+                                        border: Border.all(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.12),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.open_in_new_rounded,
+                                            size: 11.5,
+                                            color: AppTheme.accentCyan,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            entry.key,
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ],
                           ],
-                        );
-                      },
-                    ),
-                  ],
+                        ),
+                      ),
+
+                      const SizedBox(height: 14),
+
+                      // 3. Dynamic Media Cards
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isMobile = constraints.maxWidth < 680;
+                          return GridView.count(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            crossAxisCount: isMobile ? 1 : 3,
+                            crossAxisSpacing: 18,
+                            mainAxisSpacing: 16,
+                            childAspectRatio: isMobile ? 1.25 : 0.76,
+                            children: [
+                              StackedCard(
+                                label: 'Photos',
+                                sublabel: effectivePhotos.isNotEmpty
+                                    ? '${photoItems.length} Photos • Browse'
+                                    : 'Browse Gallery',
+                                onTap: () =>
+                                    context.go('/creator/$safeSlug/photos'),
+                                child: _RotatingPhotoPreview(
+                                  items: effectivePhotos,
+                                  fallbackUrl: model.hoverImageUrl.isNotEmpty
+                                      ? model.hoverImageUrl
+                                      : model.coverImageUrl,
+                                  accent: AppTheme.accentCyan,
+                                ),
+                              ),
+                              StackedCard(
+                                label: 'Exclusive Content',
+                                sublabel: 'Private VIP Access',
+                                badgeText: 'VIP',
+                                onTap: () => _openExclusiveContent(
+                                  context,
+                                  model.id,
+                                  model.exclusiveUrl,
+                                  visitorCountry,
+                                ),
+                                secondaryChild: _buildCardHoverMedia(
+                                  model.hoverImageUrl,
+                                  'Unlock VIP Access',
+                                ),
+                                child: _buildCardMedia(
+                                  model.hoverImageUrl.isNotEmpty
+                                      ? model.hoverImageUrl
+                                      : model.coverImageUrl,
+                                  Icons.lock_open_rounded,
+                                  AppTheme.accentGold,
+                                ),
+                              ),
+                              StackedCard(
+                                label: 'Videos',
+                                sublabel: videoItems.isNotEmpty
+                                    ? '${videoItems.length} Clips • Watch'
+                                    : 'Watch Clips',
+                                onTap: () =>
+                                    context.go('/creator/$safeSlug/videos'),
+                                child: _RotatingVideoPreview(
+                                  items: videoItems,
+                                  fallbackUrl: model.coverImageUrl,
+                                  accent: AppTheme.accentRose,
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+
+                      const SizedBox(height: 32),
+
+                      // 4. More Creators Live Now (Chaturbate Affiliate Feed)
+                      const LiveCamsSection(
+                        title: 'More Creators Live Now',
+                        subtitle:
+                            'Interactive live streams • Refreshes every minute',
+                        track: 'onlycatalogue_profile',
+                        limit: 8,
+                      ),
+
+                      const SizedBox(height: 24),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }

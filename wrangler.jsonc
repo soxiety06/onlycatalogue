@@ -2,17 +2,36 @@
   "name": "onlycatalogue",
   "main": "worker.js",
   "compatibility_date": "2026-12-07",
+  "routes": [
+    {
+      "pattern": "onlycatalogue.com",
+      "custom_domain": true
+    },
+    {
+      "pattern": "www.onlycatalogue.com",
+      "custom_domain": true
+    }
+  ],
   "assets": {
     "directory": "./build/web",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": [
       "/sitemap.xml",
-      "/creator/*"
+      "/creator/*",
+      "/api/*"
     ]
   },
+  "r2_buckets": [
+    {
+      "binding": "MEDIA_BUCKET",
+      "bucket_name": "onlycatalogue-media"
+    }
+  ],
   "vars": {
     "SUPABASE_URL": "https://trecemrjkjdiewnjmyzt.supabase.co",
-    "SUPABASE_ANON_KEY": "sb_publishable_gNa-d2iPP5vty2og8n9iJA_--12s_kw"
+    "SUPABASE_ANON_KEY": "sb_publishable_gNa-d2iPP5vty2og8n9iJ_--12s_kw",
+    "R2_PUBLIC_BASE_URL": "https://pub-1ddfad77bfb24669b12fc88735b5f0a.r2.dev",
+    "CHATURBATE_WM_CODE": "rAYdK"
   }
 }

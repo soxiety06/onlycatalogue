@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/config/supabase_config.dart';
+import '../../../core/utils/photo_format_normalizer.dart';
 import '../../directory/domain/media_item.dart';
 import '../../directory/domain/model_entity.dart';
 
@@ -56,7 +59,84 @@ final adminRepositoryProvider = Provider<AdminRepository>((ref) {
   return AdminRepository(SupabaseConfig.clientOrNull);
 });
 
+/// Polls active/online visitors every 10 seconds while the Admin view is open.
+final activeVisitorsProvider =
+    StreamProvider.autoDispose<List<ActiveVisitorSession>>((ref) async* {
+  final repo = ref.watch(adminRepositoryProvider);
+  yield await repo.fetchActiveVisitors();
+  await for (final _ in Stream<void>.periodic(const Duration(seconds: 10))) {
+    yield await repo.fetchActiveVisitors();
+  }
+});
+
 typedef TopModelMetric = Map<String, dynamic>;
+
+class ActiveVisitorSession {
+  const ActiveVisitorSession({
+    required this.sessionId,
+    required this.currentPath,
+    required this.pageLabel,
+    required this.deviceType,
+    required this.startedAt,
+    required this.lastSeenAt,
+    this.modelId,
+  });
+
+  final String sessionId;
+  final String currentPath;
+  final String pageLabel;
+  final String deviceType;
+  final DateTime startedAt;
+  final DateTime lastSeenAt;
+  final String? modelId;
+
+  Duration get stayDuration {
+    final end = lastSeenAt.isAfter(startedAt) ? lastSeenAt : DateTime.now().toUtc();
+    final diff = end.difference(startedAt);
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  String get formattedDuration {
+    final totalSecs = stayDuration.inSeconds;
+    final hours = totalSecs ~/ 3600;
+    final mins = (totalSecs % 3600) ~/ 60;
+    final secs = totalSecs % 60;
+    if (hours > 0) {
+      return '${hours}h ${mins}m ${secs}s';
+    }
+    if (mins > 0) {
+      return '${mins}m ${secs.toString().padLeft(2, '0')}s';
+    }
+    return '${secs}s';
+  }
+
+  factory ActiveVisitorSession.fromJson(Map<String, dynamic> json) {
+    return ActiveVisitorSession(
+      sessionId: json['session_id'] as String? ?? '',
+      currentPath: json['current_path'] as String? ?? '/',
+      pageLabel: json['page_label'] as String? ?? 'Home',
+      deviceType: json['device_type'] as String? ?? 'web',
+      modelId: json['model_id'] as String?,
+      startedAt: DateTime.tryParse(json['started_at'] as String? ?? '')?.toUtc() ??
+          DateTime.now().toUtc(),
+      lastSeenAt:
+          DateTime.tryParse(json['last_seen_at'] as String? ?? '')?.toUtc() ??
+              DateTime.now().toUtc(),
+    );
+  }
+}
+
+class SeparatedMediaVault {
+  const SeparatedMediaVault({
+    required this.photos,
+    required this.videos,
+  });
+
+  final List<MediaItem> photos;
+  final List<MediaItem> videos;
+
+  int get totalCount => photos.length + videos.length;
+}
 
 class AdminAnalyticsSummary {
   const AdminAnalyticsSummary({
@@ -94,9 +174,8 @@ class AdminRepository {
   static const String _modelsTable = 'models';
   static const String _mediaTable = 'media_items';
   static const String _analyticsTable = 'analytics_events';
-  static const String _coversBucket = 'model-covers';
-  static const String _mediaBucket = 'model-media';
-  static const Duration _timeout = Duration(seconds: 15);
+  static const String _activeVisitorsTable = 'active_visitors';
+  static const Duration _timeout = Duration(seconds: 20);
 
   Future<List<ModelEntity>> fetchAllAdminModels() async {
     final client = _client;
@@ -130,52 +209,153 @@ class AdminRepository {
         .toList();
   }
 
+  /// Returns Media Vault items separated into Photos and Videos.
+  Future<SeparatedMediaVault> fetchSeparatedMediaForModel(String modelId) async {
+    final all = await fetchAdminMediaForModel(modelId);
+    final photos = <MediaItem>[];
+    final videos = <MediaItem>[];
+
+    for (final item in all) {
+      if (item.mediaType == MediaType.video) {
+        videos.add(item);
+      } else {
+        photos.add(item);
+      }
+    }
+
+    return SeparatedMediaVault(photos: photos, videos: videos);
+  }
+
+  /// Fetches visitors active within the last 90 seconds (excluding /only-admin).
+  Future<List<ActiveVisitorSession>> fetchActiveVisitors({
+    Duration activeWindow = const Duration(seconds: 90),
+  }) async {
+    final client = _client;
+    if (client == null) return const [];
+
+    final cutoff = DateTime.now().toUtc().subtract(activeWindow);
+
+    try {
+      final response = await client
+          .from(_activeVisitorsTable)
+          .select()
+          .gte('last_seen_at', cutoff.toIso8601String())
+          .order('last_seen_at', ascending: false)
+          .timeout(_timeout);
+
+      return (response as List<dynamic>)
+          .map((row) =>
+              ActiveVisitorSession.fromJson(row as Map<String, dynamic>))
+          .where((s) => !s.currentPath.startsWith('/only-admin'))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<String> uploadCoverImage({
     required String modelId,
     required Uint8List bytes,
     required String slot,
     String extension = 'jpg',
   }) async {
-    final client = _requireClient;
-    final cleanExt = extension.toLowerCase().replaceAll('.', '');
+    final normalized = await PhotoFormatNormalizer.normalize(
+      bytes: bytes,
+      fileName: '$slot.${_normalizeExtension(extension, fallback: 'jpg')}',
+    );
     final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final storagePath = '$modelId/${slot}_$timestamp.$cleanExt';
+    final storageKey =
+        'covers/$modelId/${slot}_$timestamp.${normalized.extension}';
 
-    await client.storage.from(_coversBucket).uploadBinary(
-          storagePath,
-          bytes,
-          fileOptions: FileOptions(
-            contentType: _mimeFromExt(cleanExt),
-            upsert: true,
-          ),
-        );
-
-    return client.storage.from(_coversBucket).getPublicUrl(storagePath);
+    return _uploadBytesToR2(
+      storageKey: storageKey,
+      bytes: normalized.bytes,
+      contentType: _mimeFromExt(normalized.extension, mediaType: 'photo'),
+    );
   }
 
   Future<String> uploadMediaFile({
     required String modelId,
     required Uint8List bytes,
     required String fileName,
+    String? mediaType,
   }) async {
-    final client = _requireClient;
-    final dotIdx = fileName.lastIndexOf('.');
-    final ext =
-        dotIdx != -1 ? fileName.substring(dotIdx + 1).toLowerCase() : 'jpg';
+    final isVideo = mediaType == 'video';
+    final normalized = isVideo
+        ? null
+        : await PhotoFormatNormalizer.normalize(
+            bytes: bytes,
+            fileName: fileName,
+          );
+
+    final effectiveBytes = normalized?.bytes ?? bytes;
+    final effectiveName = normalized?.fileName ?? fileName;
+    final defaultExt = isVideo ? 'mp4' : 'jpg';
+    final ext = _extractExtension(effectiveName, fallback: defaultExt);
     final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final safeName = fileName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
-    final storagePath = '$modelId/${timestamp}_$safeName';
+    final safeBase = _sanitizeBaseName(effectiveName);
+    final folder = isVideo ? 'videos' : 'photos';
+    final storageKey = 'media/$modelId/$folder/${timestamp}_$safeBase.$ext';
 
-    await client.storage.from(_mediaBucket).uploadBinary(
-          storagePath,
-          bytes,
-          fileOptions: FileOptions(
-            contentType: _mimeFromExt(ext),
-            upsert: false,
-          ),
-        );
+    return _uploadBytesToR2(
+      storageKey: storageKey,
+      bytes: effectiveBytes,
+      contentType: _mimeFromExt(ext, mediaType: mediaType),
+    );
+  }
 
-    return client.storage.from(_mediaBucket).getPublicUrl(storagePath);
+  Future<String> _uploadBytesToR2({
+    required String storageKey,
+    required Uint8List bytes,
+    required String contentType,
+  }) async {
+    if (SupabaseConfig.r2UploadSecret.isEmpty) {
+      throw Exception(
+        'Missing R2_UPLOAD_SECRET. Pass --dart-define-from-file=env.local.json.',
+      );
+    }
+
+    final uri = Uri.parse('${SupabaseConfig.r2ApiBaseUrl}/api/r2/upload');
+    final response = await http
+        .post(
+          uri,
+          headers: {
+            'Authorization': 'Bearer ${SupabaseConfig.r2UploadSecret}',
+            'Content-Type': contentType,
+            'X-Storage-Key': storageKey,
+          },
+          body: bytes,
+        )
+        .timeout(const Duration(minutes: 3));
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(
+        'R2 upload failed (${response.statusCode}): ${response.body}',
+      );
+    }
+
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final publicUrl = decoded['publicUrl'] as String?;
+    if (publicUrl == null || publicUrl.isEmpty) {
+      throw Exception('R2 upload succeeded without returning publicUrl.');
+    }
+    return publicUrl;
+  }
+
+  Future<void> _deleteKeysFromR2(List<String> keys) async {
+    if (keys.isEmpty || SupabaseConfig.r2UploadSecret.isEmpty) return;
+
+    final uri = Uri.parse('${SupabaseConfig.r2ApiBaseUrl}/api/r2/delete');
+    await http
+        .post(
+          uri,
+          headers: {
+            'Authorization': 'Bearer ${SupabaseConfig.r2UploadSecret}',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({'keys': keys}),
+        )
+        .timeout(_timeout);
   }
 
   Future<ModelEntity> createModelProfile({
@@ -250,27 +430,22 @@ class AdminRepository {
         .timeout(_timeout);
 
     final mediaItems = await fetchAdminMediaForModel(modelId);
-    final mediaPaths = <String>{
+    final keysToDelete = <String>{
       for (final m in mediaItems) ...[
-        ?_extractBucketPath(m.mediaUrl, _mediaBucket),
-        ?_extractBucketPath(m.thumbnailUrl, _mediaBucket),
+        ?_extractR2Key(m.mediaUrl),
+        ?_extractR2Key(m.thumbnailUrl),
       ],
-    }.toList();
-    if (mediaPaths.isNotEmpty) {
-      await client.storage.from(_mediaBucket).remove(mediaPaths);
-    }
+    };
 
     if (row != null) {
       final model = ModelEntity.fromJson(row);
-      final coverPaths = <String>{
-        ?_extractBucketPath(model.coverFrontUrl, _coversBucket),
-        ?_extractBucketPath(model.coverBackUrl, _coversBucket),
-      }.toList();
-      if (coverPaths.isNotEmpty) {
-        await client.storage.from(_coversBucket).remove(coverPaths);
-      }
+      final frontKey = _extractR2Key(model.coverFrontUrl);
+      final backKey = _extractR2Key(model.coverBackUrl);
+      if (frontKey != null) keysToDelete.add(frontKey);
+      if (backKey != null) keysToDelete.add(backKey);
     }
 
+    await _deleteKeysFromR2(keysToDelete.toList());
     await client.from(_modelsTable).delete().eq('id', modelId).timeout(_timeout);
   }
 
@@ -309,14 +484,12 @@ class AdminRepository {
     final client = _requireClient;
     await client.from(_mediaTable).delete().eq('id', item.id).timeout(_timeout);
 
-    final pathsToRemove = <String>{
-      ?_extractBucketPath(item.mediaUrl, _mediaBucket),
-      ?_extractBucketPath(item.thumbnailUrl, _mediaBucket),
+    final keysToRemove = <String>{
+      ?_extractR2Key(item.mediaUrl),
+      ?_extractR2Key(item.thumbnailUrl),
     }.toList();
 
-    if (pathsToRemove.isNotEmpty) {
-      await client.storage.from(_mediaBucket).remove(pathsToRemove);
-    }
+    await _deleteKeysFromR2(keysToRemove);
   }
 
   Future<AdminAnalyticsSummary> fetchAnalyticsSummary() async {
@@ -403,31 +576,99 @@ class AdminRepository {
     );
   }
 
-  String _mimeFromExt(String ext) {
-    switch (ext.toLowerCase()) {
-      case 'png':
-        return 'image/png';
-      case 'webp':
-        return 'image/webp';
-      case 'gif':
-        return 'image/gif';
-      case 'mp4':
-        return 'video/mp4';
-      case 'mov':
-        return 'video/quicktime';
-      case 'webm':
-        return 'video/webm';
-      default:
-        return 'image/jpeg';
-    }
+  String _normalizeExtension(String rawExt, {required String fallback}) {
+    final cleaned =
+        rawExt.toLowerCase().trim().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    return cleaned.isNotEmpty ? cleaned : fallback;
   }
 
-  String? _extractBucketPath(String? publicUrl, String bucketName) {
+  String _extractExtension(String fileName, {required String fallback}) {
+    final dotIdx = fileName.lastIndexOf('.');
+    if (dotIdx == -1 || dotIdx == fileName.length - 1) return fallback;
+    return _normalizeExtension(fileName.substring(dotIdx + 1), fallback: fallback);
+  }
+
+  String _sanitizeBaseName(String fileName) {
+    final dotIdx = fileName.lastIndexOf('.');
+    final rawBase = dotIdx > 0 ? fileName.substring(0, dotIdx) : fileName;
+    final sanitized = rawBase
+        .replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_')
+        .replaceAll(RegExp(r'_+'), '_');
+    return sanitized.isNotEmpty ? sanitized : 'media';
+  }
+
+  String _mimeFromExt(String ext, {String? mediaType}) {
+    const mimeTypes = <String, String>{
+      'jpg': 'image/jpeg',
+      'jpeg': 'image/jpeg',
+      'jfif': 'image/jpeg',
+      'pjpeg': 'image/jpeg',
+      'pjp': 'image/jpeg',
+      'png': 'image/png',
+      'apng': 'image/apng',
+      'webp': 'image/webp',
+      'gif': 'image/gif',
+      'avif': 'image/avif',
+      'svg': 'image/svg+xml',
+      'ico': 'image/x-icon',
+      'bmp': 'image/bmp',
+      'dib': 'image/bmp',
+      'heic': 'image/heic',
+      'heif': 'image/heif',
+      'heics': 'image/heic-sequence',
+      'heifs': 'image/heif-sequence',
+      'tif': 'image/tiff',
+      'tiff': 'image/tiff',
+      'tga': 'image/x-tga',
+      'psd': 'image/vnd.adobe.photoshop',
+      'raw': 'image/x-raw',
+      'dng': 'image/x-adobe-dng',
+      'cr2': 'image/x-canon-cr2',
+      'cr3': 'image/x-canon-cr3',
+      'nef': 'image/x-nikon-nef',
+      'arw': 'image/x-sony-arw',
+      'orf': 'image/x-olympus-orf',
+      'rw2': 'image/x-panasonic-rw2',
+      'raf': 'image/x-fuji-raf',
+      'mp4': 'video/mp4',
+      'm4v': 'video/x-m4v',
+      'mov': 'video/quicktime',
+      'webm': 'video/webm',
+      'mkv': 'video/x-matroska',
+      'avi': 'video/x-msvideo',
+      'wmv': 'video/x-ms-wmv',
+      'flv': 'video/x-flv',
+      '3gp': 'video/3gpp',
+      '3g2': 'video/3gpp2',
+      'ogv': 'video/ogg',
+      'ogg': 'video/ogg',
+      'mpeg': 'video/mpeg',
+      'mpg': 'video/mpeg',
+      'ts': 'video/mp2t',
+      'm2ts': 'video/mp2t',
+      'mts': 'video/mp2t',
+      'vob': 'video/dvd',
+    };
+
+    final clean = ext.toLowerCase().trim();
+    if (mimeTypes.containsKey(clean)) {
+      return mimeTypes[clean]!;
+    }
+    if (mediaType == 'video' && clean.isNotEmpty) {
+      return 'video/$clean';
+    }
+    if (mediaType == 'photo' && clean.isNotEmpty) {
+      return 'image/$clean';
+    }
+    return 'application/octet-stream';
+  }
+
+  String? _extractR2Key(String? publicUrl) {
     if (publicUrl == null || publicUrl.isEmpty) return null;
-    final marker = '/object/public/$bucketName/';
-    final idx = publicUrl.indexOf(marker);
-    if (idx == -1) return null;
-    var rawPath = publicUrl.substring(idx + marker.length);
+    final base = SupabaseConfig.r2PublicBaseUrl.replaceAll(RegExp(r'/+$'), '');
+    if (!publicUrl.startsWith('$base/')) return null;
+
+    var rawPath = publicUrl.substring(base.length + 1);
     final queryIdx = rawPath.indexOf('?');
     if (queryIdx != -1) {
       rawPath = rawPath.substring(0, queryIdx);

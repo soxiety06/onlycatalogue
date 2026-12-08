@@ -1,5 +1,5 @@
 import 'package:chewie/chewie.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -47,6 +47,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
   bool _isInitializing = false;
   bool _isMuted = true;
   String? _playerError;
+  String? _failedVideoUrl;
 
   String _resolveVideoTitle(MediaItem item, int index) {
     final raw = item.title.trim();
@@ -71,6 +72,12 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
     _videoController = null;
   }
 
+  Future<void> _openDirectMediaUrl(String rawUrl) async {
+    final uri = ModelRepository.parseSafeHttpsUrl(rawUrl) ?? Uri.tryParse(rawUrl);
+    if (uri == null || !uri.hasScheme) return;
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
   Future<void> _initializeVideo(MediaItem item) async {
     if (_loadedVideoId == item.id && _chewieController != null) return;
 
@@ -79,13 +86,15 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
     setState(() {
       _isInitializing = true;
       _playerError = null;
+      _failedVideoUrl = null;
       _loadedVideoId = item.id;
     });
 
     _disposeControllers();
 
-    final uri = Uri.tryParse(item.mediaUrl);
-    if (item.mediaUrl.isEmpty || uri == null || !uri.hasScheme) {
+    final cleanUrl = item.mediaUrl.trim();
+    final uri = Uri.tryParse(cleanUrl);
+    if (cleanUrl.isEmpty || uri == null || !uri.hasScheme) {
       if (mounted && currentToken == _loadToken) {
         setState(() {
           _isInitializing = false;
@@ -110,7 +119,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
       final actualRatio = videoCtrl.value.aspectRatio > 0
           ? videoCtrl.value.aspectRatio
-          : item.aspectRatio;
+          : (item.aspectRatio > 0 ? item.aspectRatio : 16 / 9);
 
       final chewieCtrl = ChewieController(
         videoPlayerController: videoCtrl,
@@ -130,10 +139,25 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: Text(
-                'Playback error: $errorMessage',
-                style: const TextStyle(color: Colors.white70),
-                textAlign: TextAlign.center,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Playback error: $errorMessage',
+                    style: const TextStyle(color: Colors.white70),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  ElevatedButton.icon(
+                    onPressed: () => _openDirectMediaUrl(cleanUrl),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                    label: const Text('Open Stream Directly'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.accentCyan,
+                      foregroundColor: Colors.black,
+                    ),
+                  ),
+                ],
               ),
             ),
           );
@@ -163,8 +187,9 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
       if (mounted && currentToken == _loadToken) {
         setState(() {
           _isInitializing = false;
+          _failedVideoUrl = cleanUrl;
           _playerError =
-              'Unable to load video stream. Please try another video.';
+              'This video format or codec cannot be decoded inline on this browser.';
         });
       }
     }
@@ -180,17 +205,10 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
     }
   }
 
-  void _selectVideo(int index, List<MediaItem> videos) {
-    if (index < 0 || index >= videos.length) return;
-    setState(() => _selectedIndex = index);
-    _initializeVideo(videos[index]);
-  }
-
   Future<void> _openVideoLightbox(int index, List<MediaItem> videos) async {
     if (index < 0 || index >= videos.length) return;
     setState(() => _selectedIndex = index);
 
-    // Pause inline stage player so two audio/video streams do not overlap
     await _videoController?.pause();
 
     ref.read(mediaRepositoryProvider).logEvent(
@@ -310,7 +328,7 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                   _videoController!.value.isInitialized &&
                   _videoController!.value.aspectRatio > 0)
               ? _videoController!.value.aspectRatio
-              : activeVideo.aspectRatio;
+              : (activeVideo.aspectRatio > 0 ? activeVideo.aspectRatio : 16 / 9);
           final isPortrait = effectiveRatio < 1.0;
 
           final modelName =
@@ -325,7 +343,6 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // 1. Top Navigation
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -392,7 +409,6 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
                     const SizedBox(height: 16),
 
-                    // 2. Clean Heading
                     Text(
                       'Videos (${currentIndex + 1}/${videos.length})',
                       style: const TextStyle(
@@ -405,7 +421,6 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
                     const SizedBox(height: 16),
 
-                    // 3. Responsive Main Video Stage
                     Center(
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 280),
@@ -440,19 +455,84 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
                                   Center(
                                     child: Padding(
                                       padding: const EdgeInsets.all(20),
-                                      child: Text(
-                                        _playerError!,
-                                        style: const TextStyle(
-                                          color: Colors.white70,
-                                        ),
-                                        textAlign: TextAlign.center,
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.movie_filter_outlined,
+                                            color: AppTheme.accentRose,
+                                            size: 36,
+                                          ),
+                                          const SizedBox(height: 10),
+                                          Text(
+                                            _playerError!,
+                                            style: const TextStyle(
+                                              color: Colors.white70,
+                                              fontSize: 13,
+                                            ),
+                                            textAlign: TextAlign.center,
+                                          ),
+                                          const SizedBox(height: 14),
+                                          Wrap(
+                                            spacing: 10,
+                                            runSpacing: 8,
+                                            alignment: WrapAlignment.center,
+                                            children: [
+                                              if (_failedVideoUrl != null &&
+                                                  _failedVideoUrl!.isNotEmpty)
+                                                ElevatedButton.icon(
+                                                  onPressed: () =>
+                                                      _openDirectMediaUrl(
+                                                    _failedVideoUrl!,
+                                                  ),
+                                                  icon: const Icon(
+                                                    Icons.open_in_new_rounded,
+                                                    size: 16,
+                                                  ),
+                                                  label: const Text(
+                                                    'Open / Download File',
+                                                  ),
+                                                  style: ElevatedButton.styleFrom(
+                                                    backgroundColor:
+                                                        AppTheme.accentCyan,
+                                                    foregroundColor: Colors.black,
+                                                  ),
+                                                ),
+                                              if (videos.length > 1)
+                                                OutlinedButton.icon(
+                                                  onPressed: () {
+                                                    final nextIdx =
+                                                        (currentIndex + 1) %
+                                                            videos.length;
+                                                    setState(() =>
+                                                        _selectedIndex = nextIdx);
+                                                    _initializeVideo(
+                                                      videos[nextIdx],
+                                                    );
+                                                  },
+                                                  icon: const Icon(
+                                                    Icons.skip_next_rounded,
+                                                    size: 16,
+                                                  ),
+                                                  label:
+                                                      const Text('Next Video'),
+                                                  style: OutlinedButton.styleFrom(
+                                                    foregroundColor:
+                                                        Colors.white,
+                                                    side: const BorderSide(
+                                                      color: Colors.white30,
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   )
                                 else if (_chewieController != null)
                                   Chewie(controller: _chewieController!),
 
-                                // Top-Right Mute & Pop-out Lightbox Pills
                                 if (!_isInitializing &&
                                     _chewieController != null)
                                   Positioned(
@@ -562,7 +642,6 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
                     const SizedBox(height: 18),
 
-                    // 4. Platform-Agnostic CTA Button ("Watch Full Videos")
                     Center(
                       child: ElevatedButton.icon(
                         onPressed: () => _unlockExclusiveContent(exclusiveUrl),
@@ -594,7 +673,6 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
 
                     const SizedBox(height: 24),
 
-                    // 5. Video Thumbnails Grid (Tap any thumbnail to open Popup Video Player)
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final crossAxisCount =
@@ -695,7 +773,6 @@ class _VideoPlayerScreenState extends ConsumerState<VideoPlayerScreen> {
             isSelected: isSelected,
           ),
 
-        // Subtle dark gradient at bottom so title is always legible over video frames
         Positioned.fill(
           child: DecoratedBox(
             decoration: BoxDecoration(

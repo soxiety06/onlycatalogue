@@ -1,6 +1,6 @@
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../features/admin/data/admin_repository.dart';
 import '../../features/admin/presentation/admin_login_screen.dart';
@@ -9,6 +9,7 @@ import '../../features/directory/presentation/home_screen.dart';
 import '../../features/directory/presentation/model_profile_screen.dart';
 import '../../features/media/presentation/photo_gallery_screen.dart';
 import '../../features/media/presentation/video_player_screen.dart';
+import '../widgets/visitor_presence_tracker.dart';
 
 class AgeVerifiedNotifier extends Notifier<bool> {
   @override
@@ -30,10 +31,20 @@ class _RouterRefreshNotifier extends ChangeNotifier {
 CustomTransitionPage<void> _buildSmoothPage({
   required GoRouterState state,
   required Widget child,
+  String? trackedLabel,
+  bool trackPresence = true,
 }) {
+  final wrappedChild = trackPresence
+      ? VisitorPresenceTracker(
+          currentPath: state.uri.path,
+          pageLabel: trackedLabel,
+          child: child,
+        )
+      : child;
+
   return CustomTransitionPage<void>(
     key: state.pageKey,
-    child: child,
+    child: wrappedChild,
     transitionDuration: const Duration(milliseconds: 280),
     reverseTransitionDuration: const Duration(milliseconds: 240),
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
@@ -94,19 +105,28 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(
         path: '/only-admin',
-        pageBuilder: (context, state) =>
-            _buildSmoothPage(state: state, child: const AdminShellScreen()),
+        pageBuilder: (context, state) => _buildSmoothPage(
+          state: state,
+          trackPresence: false,
+          child: const AdminShellScreen(),
+        ),
       ),
       GoRoute(
         path: '/only-admin/login',
-        pageBuilder: (context, state) =>
-            _buildSmoothPage(state: state, child: const AdminLoginScreen()),
+        pageBuilder: (context, state) => _buildSmoothPage(
+          state: state,
+          trackPresence: false,
+          child: const AdminLoginScreen(),
+        ),
       ),
       GoRoute(
         path: '/',
         name: 'directory',
-        pageBuilder: (context, state) =>
-            _buildSmoothPage(state: state, child: const HomeScreen()),
+        pageBuilder: (context, state) => _buildSmoothPage(
+          state: state,
+          trackedLabel: 'Creator Directory (Home)',
+          child: const HomeScreen(),
+        ),
       ),
       GoRoute(
         path: '/creator/:slug',
@@ -115,6 +135,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           final slug = state.pathParameters['slug'] ?? '';
           return _buildSmoothPage(
             state: state,
+            trackedLabel: '@$slug • Profile',
             child: ModelProfileScreen(modelId: slug),
           );
         },
@@ -126,6 +147,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               final slug = state.pathParameters['slug'] ?? '';
               return _buildSmoothPage(
                 state: state,
+                trackedLabel: '@$slug • Photo Gallery',
                 child: PhotoGalleryScreen(modelId: slug, category: 'all'),
               );
             },
@@ -137,6 +159,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               final slug = state.pathParameters['slug'] ?? '';
               return _buildSmoothPage(
                 state: state,
+                trackedLabel: '@$slug • Video Player',
                 child: VideoPlayerScreen(modelId: slug, category: 'all'),
               );
             },
